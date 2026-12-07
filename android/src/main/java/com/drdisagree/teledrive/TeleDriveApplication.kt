@@ -78,15 +78,15 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
     private val streamServer: LocalStreamServer by inject()
 
     internal suspend fun switchAccount(activity: Activity, target: String) = withContext(NonCancellable) {
-        val registry = AccountProfiles(this)
+        val registry = AccountProfiles(this@TeleDriveApplication)
         require(registry.read().accounts.any { it.id == target })
         check(!ProfileRuntime.switching)
         ProfileRuntime.beginSwitch()
         applicationScope.cancel()
         mediaStoreWatcher.stop()
         mediaTriggerScheduler.cancel()
-        ShareServerService.stop(this)
-        stopService(Intent(this, StreamingService::class.java))
+        ShareServerService.stop(this@TeleDriveApplication)
+        stopService(Intent(this@TeleDriveApplication, StreamingService::class.java))
         streamServer.stopAll()
         withTimeoutOrNull(5_000) { ShareServerService.status.first { it != ShareServerService.RUNNING } }
         withContext(Dispatchers.IO) {
