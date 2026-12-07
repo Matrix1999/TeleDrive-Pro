@@ -121,6 +121,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalSystemScreens
 import com.drdisagree.teledrive.presentation.platform.LocalTelegramLinkOpener
 import com.drdisagree.teledrive.presentation.platform.LocalContactsBackup
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalMultiFolderPicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.settings_add_another_folder
@@ -1409,6 +1410,7 @@ private fun BackupSetupStep(
     finishing: Boolean
 ) {
     val folderPicker = LocalFolderPicker.current
+    val multiFolderPicker = LocalMultiFolderPicker.current
     var folderUnreadable by remember { mutableStateOf(false) }
     OnboardingPage(
         icon = Icons.Filled.CloudDone,
@@ -1432,7 +1434,14 @@ private fun BackupSetupStep(
             modifier = Modifier.fillMaxWidth(),
             enabled = !finishing,
             onClick = {
-                folderPicker.pick { result ->
+                if (multiFolderPicker != null) {
+                    multiFolderPicker.pick { paths ->
+                        if (paths != null) {
+                            folderUnreadable = false
+                            paths.forEach { onCustomFolder(it, true) }
+                        }
+                    }
+                } else folderPicker.pick { result ->
                     when (result) {
                         is PickResult.Picked -> {
                             folderUnreadable = false

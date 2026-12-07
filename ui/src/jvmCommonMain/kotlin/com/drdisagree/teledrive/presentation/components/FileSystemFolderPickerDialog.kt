@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -40,6 +44,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,9 +74,13 @@ import com.drdisagree.teledrive.resources.picker_folder_unreadable_hint
 import com.drdisagree.teledrive.resources.picker_internal_storage
 import com.drdisagree.teledrive.resources.picker_select_this_folder
 import com.drdisagree.teledrive.resources.picker_title_select_folder
-import com.drdisagree.teledrive.resources.picker_use_saf
 import java.io.File
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import androidx.compose.runtime.rememberUpdatedState
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -78,11 +89,62 @@ fun FileSystemFolderPickerDialog(
     rootPath: String,
     listSubfolders: suspend (String) -> FolderListResult,
     createSubfolder: (suspend (parentPath: String, name: String) -> Boolean)? = null,
-    onUseSaf: (() -> Unit)? = null,
+    onRequestAccess: (() -> Unit)? = null,
+    onConfirmMultiple: ((List<String>) -> Unit)? = null,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val multiple = onConfirmMultiple != null
     var currentPath by remember { mutableStateOf(rootPath) }
+    var query by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var indexed by remember { mutableStateOf<List<LocalFolderItem>?>(null) }
+    var skipped by remember { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0) }
+    val latestList by rememberUpdatedState(listSubfolders)
+    val global = showAll || query.isNotBlank()
+    LaunchedEffect(global, revision, rootPath) {
+        if (global && indexed == null) {
+            val result = withContext(Dispatchers.IO) {
+                val pending = ArrayDeque<String>()
+                val seen = hashSetOf<String>()
+                val found = arrayListOf<LocalFolderItem>()
+                var inaccessible = false
+                val root = File(rootPath).canonicalFile
+                pending.add(rootPath)
+                while (pending.isNotEmpty()) {
+                    currentCoroutineContext().ensureActive()
+                    val path = pending.removeFirst()
+                    val canonical = runCatching { File(path).canonicalFile }.getOrNull() ?: continue
+                    if (canonical != root && !canonical.path.startsWith(root.path + File.separator)) continue
+                    if (!seen.add(canonical.path)) continue
+                    when (val listing = latestList(path)) {
+                        is FolderListResult.Success -> listing.items.forEach { item ->
+                            val target = runCatching { File(item.path).canonicalFile }.getOrNull()
+                            if (target != null && target.path.startsWith(root.path + File.separator) &&
+                                target.path == canonical.path + File.separator + item.name) {
+                                found.add(item)
+                                pending.add(item.path)
+                            }
+                        }
+                        FolderListResult.Unreadable -> inaccessible = true
+                    }
+                }
+                found.sortedWith(compareBy<LocalFolderItem> { it.name.lowercase() }.thenBy { it.path }) to inaccessible
+            }
+            indexed = result.first
+            skipped = result.second
+        }
+    }
+    fun navigate(path: String) {
+        currentPath = path
+        query = ""
+        showAll = false
+    }
+    fun toggle(path: String) {
+        selected = if (path in selected) selected - path else selected + path
+    }
     var resultState by remember {
         mutableStateOf<FolderListResult>(
             FolderListResult.Success(
@@ -94,9 +156,9 @@ fun FileSystemFolderPickerDialog(
     var naming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(currentPath, listSubfolders) {
+    LaunchedEffect(currentPath, revision) {
         loading = true
-        resultState = listSubfolders(currentPath)
+        resultState = latestList(currentPath)
         loading = false
     }
 
@@ -122,16 +184,19 @@ fun FileSystemFolderPickerDialog(
         candidates.filter { it.isHome || File(it.path).exists() }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.backspaceUp(parentPath?.let { path -> { currentPath = path } }),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = MaterialTheme.colorScheme.onSurface,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        title = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize().backspaceUp(parentPath?.let { path -> { navigate(path) } }),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (parentPath != null) {
-                    IconButton(onClick = { currentPath = parentPath }) {
+                    IconButton(onClick = { navigate(parentPath) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_one_level)
@@ -140,10 +205,11 @@ fun FileSystemFolderPickerDialog(
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    stringResource(Res.string.picker_title_select_folder),
+                    if (multiple) "Select folders" else stringResource(Res.string.picker_title_select_folder),
+                    style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.weight(1f)
                 )
-                if (createSubfolder != null && resultState is FolderListResult.Success) {
+                if (createSubfolder != null && !global && !loading && resultState is FolderListResult.Success) {
                     IconButton(onClick = { naming = true }) {
                         Icon(
                             Icons.Filled.CreateNewFolder,
@@ -152,10 +218,8 @@ fun FileSystemFolderPickerDialog(
                     }
                 }
             }
-        },
-        text = {
-            FocusRingHost {
-                Column {
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.weight(1f)) {
                     if (quickChips.isNotEmpty()) {
                         Row(
                             modifier = Modifier
@@ -166,8 +230,8 @@ fun FileSystemFolderPickerDialog(
                         ) {
                             quickChips.forEach { chip ->
                                 FilterChip(
-                                    selected = currentPath == chip.path,
-                                    onClick = { currentPath = chip.path },
+                                    selected = !global && currentPath == chip.path,
+                                    onClick = { navigate(chip.path) },
                                     label = {
                                         Text(
                                             if (chip.isHome) stringResource(Res.string.picker_internal_storage)
@@ -187,7 +251,7 @@ fun FileSystemFolderPickerDialog(
                     }
 
                     Text(
-                        text = currentPath,
+                        text = if (global) "All accessible folders" else currentPath,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 2,
@@ -195,9 +259,41 @@ fun FileSystemFolderPickerDialog(
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
 
-                    when (val res = resultState) {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it },
+                        label = { Text("Search all folders") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().dpadExit()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(showAll, { showAll = !showAll }, label = { Text("All folders") })
+                        TextButton(onClick = { indexed = null; revision++ }) { Text("Refresh") }
+                    }
+                    val visibleResult = if (global) FolderListResult.Success(indexed.orEmpty().filter {
+                        val q = query.trim()
+                        it.name.contains(q, ignoreCase = true) ||
+                            it.path.removePrefix(rootPath).contains(q, ignoreCase = true)
+                    }) else resultState
+                    val visibleItems = (visibleResult as? FolderListResult.Success)?.items.orEmpty()
+                    val allSelected = visibleItems.isNotEmpty() && visibleItems.all { it.path in selected }
+                    if (multiple) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${selected.size} selected", modifier = Modifier.weight(1f))
+                            TextButton(enabled = visibleItems.isNotEmpty() && (!global || indexed != null) && !loading,
+                                onClick = {
+                                    val paths = visibleItems.map { it.path }.toSet()
+                                    selected = if (allSelected) selected - paths else selected + paths
+                                }) { Text(if (allSelected) "Deselect all" else "Select all") }
+                        }
+                        if (selected.isNotEmpty() && global) TextButton(onClick = { selected = emptySet() }) { Text("Clear selection") }
+                    }
+                    if (global && indexed == null) {
+                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        Text("Scanning accessible folders…")
+                    }
+                    if (global && skipped) Text("Some protected folders could not be read.")
+                    when (val res = visibleResult) {
                         is FolderListResult.Unreadable -> {
-                            Column(modifier = Modifier.padding(vertical = 12.dp)) {
+                            Column(modifier = Modifier.weight(1f).padding(vertical = 12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         Icons.Filled.Lock,
@@ -223,17 +319,17 @@ fun FileSystemFolderPickerDialog(
 
                         is FolderListResult.Success -> {
                             val subfolders = res.items
-                            if (subfolders.isEmpty() && !loading) {
+                            if (subfolders.isEmpty() && !loading && (!global || indexed != null)) {
                                 Text(
                                     text = stringResource(Res.string.common_no_subfolders),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 16.dp)
+                                    modifier = Modifier.weight(1f).padding(vertical = 16.dp)
                                 )
                             } else {
-                                val listState = remember(currentPath) { LazyListState() }
+                                val listState = remember(currentPath, global, query) { LazyListState() }
                                 val keyboard = rememberKeyboardCollection(listState)
-                                Box(modifier = Modifier.heightIn(max = 260.dp)) {
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                     LazyColumn(
                                         state = listState,
                                         modifier = Modifier.keyboardCollection(keyboard, subfolders.size)
@@ -244,23 +340,28 @@ fun FileSystemFolderPickerDialog(
                                                     .keyboardCollectionItem(keyboard, index)
                                                     .fillMaxWidth()
                                                     .clickable(role = Role.Button) {
-                                                        currentPath = item.path
+                                                        navigate(item.path)
                                                     }
                                                     .padding(vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
+                                                if (multiple) Checkbox(
+                                                    checked = item.path in selected,
+                                                    onCheckedChange = { toggle(item.path) }
+                                                )
                                                 Icon(
                                                     imageVector = Icons.Filled.Folder,
                                                     contentDescription = null,
                                                     tint = MaterialTheme.colorScheme.primary
                                                 )
                                                 Spacer(Modifier.width(12.dp))
-                                                Text(
-                                                    text = item.name,
-                                                    style = MaterialTheme.typography.bodyLarge,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(item.name, style = MaterialTheme.typography.bodyLarge,
+                                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    if (global) Text(item.path.removePrefix(rootPath),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                }
                                             }
                                         }
                                     }
@@ -279,36 +380,35 @@ fun FileSystemFolderPickerDialog(
                         }
                     }
 
-                    if (onUseSaf != null) {
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(
-                            onClick = onUseSaf,
-                            modifier = Modifier.align(Alignment.End)
-                        ) {
-                            Text(stringResource(Res.string.picker_use_saf))
+                    if (onRequestAccess != null && (resultState is FolderListResult.Unreadable || (global && skipped))) {
+                        TextButton(onClick = onRequestAccess) { Text("Manage storage access") }
+                    }
+                    if (multiple && !global && resultState is FolderListResult.Success && !loading) {
+                        TextButton(onClick = { toggle(currentPath) }) {
+                            Text(if (currentPath in selected) "Deselect this folder" else "Add this folder")
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            FocusRingHost {
-                Button(
-                    onClick = { onConfirm(currentPath) },
-                    enabled = resultState is FolderListResult.Success,
-                    shapes = ButtonDefaults.shapes()
-                ) { Text(stringResource(Res.string.picker_select_this_folder)) }
-            }
-        },
-        dismissButton = {
-            FocusRingHost {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shapes = ButtonDefaults.shapes()
-                ) { Text(stringResource(Res.string.common_cancel)) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = onDismiss) { Text(stringResource(Res.string.common_cancel)) }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            if (multiple) onConfirmMultiple?.invoke(selected.toList().sorted())
+                            else onConfirm(currentPath)
+                        },
+                        enabled = if (multiple) selected.isNotEmpty() else !loading && resultState is FolderListResult.Success && !global
+                    ) {
+                        Text(if (multiple) "Select ${selected.size} folders" else stringResource(Res.string.picker_select_this_folder))
+                    }
+                }
             }
         }
-    )
+    }
 
     if (naming && createSubfolder != null) {
         var name by remember { mutableStateOf("") }
@@ -346,7 +446,8 @@ fun FileSystemFolderPickerDialog(
                             scope.launch {
                                 val ok = createSubfolder(currentPath, name.trim())
                                 if (ok) {
-                                    resultState = listSubfolders(currentPath)
+                                    indexed = null
+                                    revision++
                                     naming = false
                                 } else {
                                     createError = true

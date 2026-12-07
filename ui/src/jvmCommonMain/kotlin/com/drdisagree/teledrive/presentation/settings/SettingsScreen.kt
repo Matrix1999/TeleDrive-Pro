@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.settings
 
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -81,14 +82,20 @@ fun SettingsScreen(
                 if (!capabilities.supportsAutoBackup) add(SettingsSectionType.BACKUP)
                 if (!capabilities.requiresPermissions) add(SettingsSectionType.PERMISSIONS)
             }
+            val sharing = LocalWebSharingActions.current
             SettingsGroup {
                 SettingsSectionType.entries.filterNot { it in hiddenSections }.forEach { section ->
+                    if (section == SettingsSectionType.ABOUT && sharing != null) {
+                        add {
+                            SectionRow(
+                                title = "Sharing server",
+                                subtitle = "Cloudflare tunnel, local network, download links",
+                                icon = Icons.Filled.Language,
+                                onClick = sharing.openSettings
+                            )
+                        }
+                    }
                     add { SectionRow(section = section, onClick = { onOpenSection(section) }) }
-                }
-            }
-            LocalWebSharingActions.current?.let { sharing ->
-                TextButton(onClick = sharing.openSettings, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text("Sharing server")
                 }
             }
             Spacer(
@@ -102,6 +109,11 @@ fun SettingsScreen(
 
 @Composable
 private fun SectionRow(section: SettingsSectionType, onClick: () -> Unit) {
+    SectionRow(stringResource(section.titleRes), stringResource(section.subtitleRes), section.icon, onClick)
+}
+
+@Composable
+private fun SectionRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -119,7 +131,7 @@ private fun SectionRow(section: SettingsSectionType, onClick: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = section.icon,
+                imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
                 tint = MaterialTheme.colorScheme.onPrimaryContainer
@@ -127,9 +139,9 @@ private fun SectionRow(section: SettingsSectionType, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(stringResource(section.titleRes), style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
-                text = stringResource(section.subtitleRes),
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

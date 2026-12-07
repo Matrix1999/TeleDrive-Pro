@@ -399,6 +399,9 @@ fun FilesScreen(
                 add(MenuAction(label = "Share link", icon = Icons.Filled.Link) {
                     state.selection.singleOrNull()?.let(webSharing.openFile)
                 })
+                add(MenuAction(label = "Copy link", icon = Icons.Filled.ContentCopy) {
+                    state.selection.singleOrNull()?.let(webSharing.copyFileLink)
+                })
             }
             if (filesOnly) {
                 add(

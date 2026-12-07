@@ -56,6 +56,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalDownloadLocationConfi
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalContactsBackup
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalMultiFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalStandardFolders
 import com.drdisagree.teledrive.presentation.platform.PickResult
@@ -402,8 +403,11 @@ private fun BackupSection(
     var folderToRemove by remember { mutableStateOf<String?>(null) }
     val folderUnreadableMessage = UiText.Resource(Res.string.settings_folder_unreadable)
     val folderPicker = LocalFolderPicker.current
+    val multiFolderPicker = LocalMultiFolderPicker.current
     val onPickBackupFolder = {
-        folderPicker.pick { result ->
+        if (multiFolderPicker != null) {
+            multiFolderPicker.pick { paths -> if (paths != null) viewModel.addBackupFolders(paths) }
+        } else folderPicker.pick { result ->
             when (result) {
                 is PickResult.Canceled -> Unit
                 is PickResult.Unreadable -> viewModel.notify(folderUnreadableMessage)

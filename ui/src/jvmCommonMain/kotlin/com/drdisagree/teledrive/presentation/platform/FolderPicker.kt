@@ -10,3 +10,11 @@ fun interface FolderPicker {
 val LocalFolderPicker = staticCompositionLocalOf<FolderPicker> {
     error("FolderPicker is not provided")
 }
+
+
+/** A separate contract so download destinations remain single-folder choices. */
+fun interface MultiFolderPicker {
+    fun pick(onPicked: (List<String>?) -> Unit)
+}
+
+val LocalMultiFolderPicker = staticCompositionLocalOf<MultiFolderPicker?> { null }

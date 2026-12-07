@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.sharing
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.FilledTonalButton
 import com.drdisagree.teledrive.presentation.theme.GlacierLogo
 import android.content.ClipData
@@ -92,10 +93,12 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     val readyChat = recoveredChat?.takeIf { it == chat && auth == TelegramAuthState.Ready }
     var editingServer by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
+    var copyMode by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(LocalWebSharingActions provides WebSharingActions(
-        openFile = { selected = it },
-        openSettings = { editingServer = true }
+        openFile = { copyMode = false; selected = it },
+        openSettings = { editingServer = true },
+        copyFileLink = { copyMode = true; selected = it }
     ), content = content)
 
     if (editingServer) key(readyChat) {
@@ -104,9 +107,11 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     selected?.let { id ->
         val file by remember(id) { files.observeFile(id) }.collectAsStateWithLifecycle(initialValue = null)
         val target = file
-        if (target != null) FileLinkDialog(target, store, recovery, readyChat, recoveryMessage, { retry++ }) {
-            selected = null
-        } else {
+        if (target != null) FileLinkDialog(
+            target, store, recovery, readyChat, recoveryMessage, { retry++ },
+            copyMode = copyMode,
+            onOpenSettings = { selected = null; editingServer = true }
+        ) { selected = null } else {
             AlertDialog(
                 onDismissRequest = { selected = null },
                 title = { Text("Share link") },
@@ -278,11 +283,16 @@ private fun ServerDialog(
 @Composable
 private fun FileLinkDialog(
     file: DriveFile, store: ShareStore, recovery: ShareRecovery, chatId: Long?,
-    recoveryMessage: String, onRetry: () -> Unit, onClose: () -> Unit
+    recoveryMessage: String, onRetry: () -> Unit,
+    copyMode: Boolean = false, onOpenSettings: () -> Unit, onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by ShareServerService.status.collectAsStateWithLifecycle()
+    val tunnelStatus by TunnelConsole.status.collectAsStateWithLifecycle()
+    var domainUrl by remember(file.id) { mutableStateOf<String?>(null) }
+    var lanUrl by remember(file.id) { mutableStateOf<String?>(null) }
+    var isCloudflare by remember(file.id) { mutableStateOf(false) }
     var link by remember(file.id) { mutableStateOf<ShareLink?>(null) }
     var base by remember(file.id) { mutableStateOf<String?>(null) }
     var hours by remember(file.id) { mutableStateOf("24") }
@@ -301,11 +311,14 @@ private fun FileLinkDialog(
             loaded = false
             return@LaunchedEffect
         }
-        val (saved, address) = withContext(Dispatchers.IO) {
-            store.forFile(file.id) to store.baseUrl()
+        val (saved, address, local) = withContext(Dispatchers.IO) {
+            Triple(store.forFile(file.id), store.domain.ifBlank { null }, store.localUrl())
         }
+        isCloudflare = store.cloudflare
+        domainUrl = address
+        lanUrl = local
         link = saved?.takeIf { it.matches(file) }
-        base = address
+        base = if (isCloudflare) address else local
         if (!loaded) permanent = saved?.expires == 0L
         loaded = true
     }
@@ -336,6 +349,73 @@ private fun FileLinkDialog(
             }
             busy = false
         }
+    }
+
+    fun copyDirect(address: String) {
+        val drive = chatId ?: return
+        if (!eligible || !loaded || busy) return
+        busy = true
+        scope.launch {
+            try {
+                val current = withContext(Dispatchers.IO) {
+                    val existing = store.forFile(file.id)?.takeIf {
+                        it.matches(file) && (it.expires == 0L || it.expires > System.currentTimeMillis())
+                    }
+                    existing ?: recovery.save(drive, file, System.currentTimeMillis() + 86_400_000L)
+                }
+                link = current
+                val download = "$address/s/${current.token}/download"
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("TeleDrive download link", download))
+                feedback = "Direct download link copied."
+                copyAnimation++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                feedback = "Could not create the link. Check drive recovery and network, then retry."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    if (copyMode) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) onClose() },
+            title = { Text("Copy download link") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(file.name)
+                    Text(recoveryMessage)
+                    if (chatId == null) TextButton(onClick = onRetry) { Text("Retry recovery") }
+                    else if (!eligible) Text("Upload this file to Telegram before sharing.")
+                    Text("Cloudflare domain", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                    Text(domainUrl ?: "No public hostname configured")
+                    Text(if (!isCloudflare) "Switch to Cloudflare in Sharing server." else
+                        if (tunnelStatus == "Connected to Cloudflare") "Tunnel connected" else "Tunnel: $tunnelStatus")
+                    FilledTonalButton(
+                        enabled = loaded && eligible && !busy && isCloudflare && domainUrl != null,
+                        onClick = { domainUrl?.let(::copyDirect) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Copy Cloudflare link") }
+                    Text("Local network", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                    Text(lanUrl ?: "No local network address")
+                    Text(if (isCloudflare) "Switch to Local network in Sharing server." else "Recipients must be on the same network.")
+                    FilledTonalButton(
+                        enabled = loaded && eligible && !busy && !isCloudflare && lanUrl != null,
+                        onClick = { lanUrl?.let(::copyDirect) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Copy local link") }
+                    if (status != ShareServerService.RUNNING) Text("Start the sharing server to make the link reachable.")
+                    Text("New links expire after 24 hours. Existing active links retain their expiry.")
+                    feedback?.let { Text(it) }
+                    if (busy) Text("Preparing download link…")
+                }
+            },
+            confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = onOpenSettings) { Text("Sharing server") } }
+        )
+        return
     }
 
     AlertDialog(

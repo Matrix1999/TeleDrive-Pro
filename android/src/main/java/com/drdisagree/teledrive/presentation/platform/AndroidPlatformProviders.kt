@@ -56,23 +56,12 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
 
     var activeFolderPickerCallback by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
 
-    val folderCallback = remember { CallbackHolder<PickResult>() }
-    val folderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        val path = uri?.let { DocumentTreePaths.treeToFilePath(context, it) }
-        folderCallback.fire(
-            when {
-                uri == null -> PickResult.Canceled
-                path == null -> PickResult.Unreadable
-                else -> PickResult.Picked(path)
-            }
-        )
-    }
+    var activeMultiFolderPickerCallback by remember { mutableStateOf<((List<String>?) -> Unit)?>(null) }
     val folderPicker = remember {
-        FolderPicker { onPicked ->
-            activeFolderPickerCallback = onPicked
-        }
+        FolderPicker { onPicked -> activeFolderPickerCallback = onPicked }
+    }
+    val multiFolderPicker = remember {
+        MultiFolderPicker { onPicked -> activeMultiFolderPickerCallback = onPicked }
     }
 
     val fileCallback = remember { CallbackHolder<PickResult>() }
@@ -212,6 +201,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
         LocalUrlOpener provides urlOpener,
         LocalTelegramLinkOpener provides telegramLinkOpener,
         LocalFolderPicker provides folderPicker,
+        LocalMultiFolderPicker provides multiFolderPicker,
         LocalContactsBackup provides { AndroidContactsBackup() },
         LocalFilePicker provides filePicker,
         LocalImagePicker provides imagePicker,
@@ -227,42 +217,45 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
     ) {
         content()
 
-        activeFolderPickerCallback?.let { callback ->
-            TeleDriveTheme() {
+        val singleCallback = activeFolderPickerCallback
+        val multiCallback = activeMultiFolderPickerCallback
+        if (singleCallback != null || multiCallback != null) {
+            TeleDriveTheme {
                 FileSystemFolderPickerDialog(
                     rootPath = externalStorageRoot,
                     listSubfolders = { path ->
                         withContext(Dispatchers.IO) {
                             val dir = File(path)
                             val javaFiles = runCatching { dir.listFiles() }.getOrNull()
-                            if (javaFiles == null) {
-                                FolderListResult.Unreadable
-                            } else {
-                                val items = javaFiles.filter { it.isDirectory }
-                                    .sortedBy { it.name.lowercase() }
-                                    .map { LocalFolderItem(it.name, it.absolutePath) }
-                                FolderListResult.Success(items)
-                            }
+                            if (javaFiles == null) FolderListResult.Unreadable
+                            else FolderListResult.Success(javaFiles.filter {
+                                it.isDirectory && it.canRead()
+                            }.sortedBy { it.name.lowercase() }
+                                .map { LocalFolderItem(it.name, it.absolutePath) })
                         }
                     },
                     createSubfolder = { parentPath, name ->
                         withContext(Dispatchers.IO) {
-                            runCatching { File(parentPath, name).mkdir() }.getOrDefault(false)
+                            runCatching {
+                                name.isNotBlank() && name != "." && name != ".." &&
+                                    '/' !in name && File(parentPath, name).mkdir()
+                            }.getOrDefault(false)
                         }
                     },
-                    onUseSaf = {
-                        val cb = callback
-                        activeFolderPickerCallback = null
-                        folderCallback.arm(cb)
-                        folderLauncher.launch(null)
+                    onRequestAccess = { openAllFilesAccess(context) },
+                    onConfirmMultiple = if (multiCallback == null) null else { paths ->
+                        activeMultiFolderPickerCallback = null
+                        multiCallback(paths)
                     },
                     onConfirm = { path ->
                         activeFolderPickerCallback = null
-                        callback(PickResult.Picked(path))
+                        singleCallback?.invoke(PickResult.Picked(path))
                     },
                     onDismiss = {
                         activeFolderPickerCallback = null
-                        callback(PickResult.Canceled)
+                        activeMultiFolderPickerCallback = null
+                        singleCallback?.invoke(PickResult.Canceled)
+                        multiCallback?.invoke(null)
                     }
                 )
             }

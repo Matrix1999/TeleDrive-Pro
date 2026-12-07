@@ -183,8 +183,10 @@ class SettingsViewModel(
         .map { it?.pausedBackupFolders.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
-    fun addBackupFolder(path: String) {
-        editBackupFolders { it + path }
+    fun addBackupFolder(path: String) = addBackupFolders(listOf(path))
+
+    fun addBackupFolders(paths: Collection<String>) {
+        if (paths.isNotEmpty()) editBackupFolders { it + paths }
     }
 
     fun removeBackupFolder(path: String) {
