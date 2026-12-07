@@ -230,13 +230,20 @@ private fun FileLinkDialog(file: DriveFile, store: ShareStore, onClose: () -> Un
                     }
                 }
                 if (url != null && link?.let { it.expires == 0L || it.expires > System.currentTimeMillis() } == true) {
-                    Text(url)
+                    val downloadUrl = "$url/download"
+                    val addressMode = if (url.startsWith("https://")) "Cloudflare domain" else "Local network"
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    Text(addressMode, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
+                    Text(downloadUrl)
                     FilledTonalButton(onClick = {
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("TeleDrive share link", url))
+                        clipboard.setPrimaryClip(ClipData.newPlainText("TeleDrive download link", downloadUrl))
                         copyAnimation++
-                        feedback = "Link copied."
-                    }) { Text("Copy link") }
+                        feedback = "Download link copied."
+                    }) { Text("Copy download link") }
+                    TextButton(onClick = {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("TeleDrive preview link", url))
+                        feedback = "Preview link copied."
+                    }) { Text("Copy preview link") }
                 }
                 if (link != null) TextButton(enabled = !busy, onClick = { change(revoke = true) }) {
                     Text("Revoke link")
