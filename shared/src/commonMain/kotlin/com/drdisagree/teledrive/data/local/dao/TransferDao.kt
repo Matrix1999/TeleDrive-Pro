@@ -139,18 +139,24 @@ interface TransferDao {
     )
     suspend fun updateProgress(id: String, transferred: Long, speed: Long, updatedAt: Long)
 
+    @Query("UPDATE transfers SET state = :state, updatedAt = :updatedAt WHERE id = :id AND state = :expected")
+    suspend fun transitionState(id: String, expected: TransferState, state: TransferState, updatedAt: Long): Int
+
+    @Query("SELECT * FROM transfers WHERE type = 'BACKUP' AND state IN ('QUEUED','RUNNING','PAUSED','FAILED')")
+    suspend fun cancellableBackups(): List<TransferEntity>
+
     @Query("UPDATE transfers SET state = :state, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setState(id: String, state: TransferState, updatedAt: Long)
 
     @Query(
         """UPDATE transfers SET state = :state, errorMessage = :error, updatedAt = :updatedAt
-           WHERE id = :id"""
+           WHERE id = :id AND state = 'RUNNING'"""
     )
-    suspend fun setFailed(id: String, state: TransferState, error: String?, updatedAt: Long)
+    suspend fun setFailed(id: String, state: TransferState, error: String?, updatedAt: Long): Int
 
     @Query(
         """UPDATE transfers SET state = :completed, transferredBytes = sizeBytes,
-           completedAt = :completedAt, updatedAt = :completedAt WHERE id = :id"""
+           completedAt = :completedAt, updatedAt = :completedAt WHERE id = :id AND state != 'CANCELLED'"""
     )
     suspend fun setCompleted(
         id: String,

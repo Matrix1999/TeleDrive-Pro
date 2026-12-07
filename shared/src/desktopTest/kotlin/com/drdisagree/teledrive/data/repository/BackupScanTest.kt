@@ -124,6 +124,33 @@ class BackupScanTest {
         assertEquals(old.id, database.fileDao().byLocalPath(path.absolutePath, TEST_CHAT)!!.id)
     }
 
+    @Test
+    fun `cancelled backup stays cancelled after history is cleared and automatic scan runs`() = runBlocking {
+        harness.settings.update { it.copy(autoBackupEnabled = true) }
+        val source = File(media, "music.mp3").apply { writeText("keep original") }
+        val repo = backups(exclude = null)
+        val session = (repo.startBackup(BackupTrigger.MANUAL) as AppResult.Success).value!!
+        val transfer = database.transferDao().bySession(session).single()
+        transfers().cancel(transfer.id)
+        transfers().clearFinished()
+        assertTrue(source.exists())
+        assertTrue(database.exclusionDao().enabled(TEST_CHAT).any { it.value == source.absolutePath })
+        assertEquals(AppResult.Success(null), repo.startBackup(BackupTrigger.AUTOMATIC))
+        assertTrue((repo.startBackup(BackupTrigger.MANUAL) as AppResult.Success).value != null)
+        assertEquals("keep original", source.readText())
+    }
+
+    @Test
+    fun `cancel backup session stops automatic backup`() = runBlocking {
+        harness.settings.update { it.copy(autoBackupEnabled = true) }
+        File(media, "app.apk").writeText("test")
+        val repo = backups(exclude = null)
+        val session = (repo.startBackup(BackupTrigger.MANUAL) as AppResult.Success).value!!
+        repo.cancelBackup(session)
+        assertEquals(AppResult.Success(null), repo.startBackup(BackupTrigger.AUTOMATIC))
+        assertEquals(BackupSessionStatus.CANCELLED, database.backupDao().sessionById(session)?.status)
+    }
+
     private suspend fun markBackedUp(fileId: String, source: File) {
         database.backupDao().activeSession()?.let {
             database.backupDao().setSessionStatus(it.id, BackupSessionStatus.COMPLETED, 1)
@@ -166,6 +193,7 @@ class BackupScanTest {
             override fun rekick(allowMetered: Boolean) = kick(allowMetered)
         },
         settingsRepository = harness.settings,
+        exclusionDao = database.exclusionDao(),
         validateUpload = ValidateUploadUseCase(),
         storageInspector = StorageInspector(paths),
         backupSessionTracker = CountingBackupSessionTracker(
@@ -191,7 +219,9 @@ class BackupScanTest {
         exclusionRepository = object : ExclusionRepository by unused() {
             override suspend fun getEnabled() = listOfNotNull(
                 exclude?.let { Exclusion("x", ExclusionType.FOLDER_PATH, it, true, 1) }
-            )
+            ) + database.exclusionDao().enabled(TEST_CHAT).map {
+                Exclusion(it.id, it.type, it.value, it.enabled, it.createdAt)
+            }
         },
         settingsRepository = harness.settings,
         decideBackupAction = DecideBackupActionUseCase(EvaluateExclusionsUseCase()),

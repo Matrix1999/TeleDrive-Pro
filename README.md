@@ -216,6 +216,19 @@ the `PATH`, or pass `-Plinuxdeploy=/path/to/linuxdeploy` and
 support, since the bundled libraries set the minimum glibc; release builds use
 Ubuntu 22.04.
 
+## Phone file protection and cancellation
+
+TeleDrive never deletes the original phone files after backup or through
+its storage actions. Legacy delete-after-upload preferences are ignored.
+Settings → Storage manages Telegram backups only. Temporary app cache and
+import staging may still be cleaned; original documents, music, photos and
+downloads are not targeted by cloud deletion.
+
+Cancelling a whole backup or all transfers disables automatic backup.
+Cancelled backup paths are persistently held, even if transfer history is
+cleared. Scan now explicitly releases cancellation holds; ordinary
+exclusions, including cloud-deletion exclusions, remain in force.
+
 ## Automatic backup, cloud browsing and restoration
 
 Use the automatic backup switch on Home or in Backup settings. Manual Scan

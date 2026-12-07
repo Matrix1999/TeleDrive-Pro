@@ -15,6 +15,12 @@ interface ExclusionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(exclusion: ExclusionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(exclusion: ExclusionEntity): Long
+
+    @Query("DELETE FROM exclusions WHERE chatId IS :chatId AND id LIKE 'cancelled-backup:%'")
+    suspend fun clearCancelledBackups(chatId: Long?)
+
     @Update
     suspend fun update(exclusion: ExclusionEntity)
 

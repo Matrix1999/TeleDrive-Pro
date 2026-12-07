@@ -663,8 +663,7 @@ class TransferExecutor(
     }
 
     /**
-     * The user's own file only goes when the setting asks, it is not kept offline, and it still
-     * hashes to what was uploaded.
+     * Only temporary app-owned staging copies may be released. Never delete source files.
      */
     private suspend fun releaseLocalCopy(
         type: TransferType,
@@ -677,19 +676,7 @@ class TransferExecutor(
             fileDao.setLocalPath(entity.id, null)
             return
         }
-        if (type != TransferType.BACKUP) return
-        if (!settingsRepository.preferences.first().deleteAfterUpload) return
-        if (fileDao.isKeptOffline(entity.id)) return
-
-        val source = File(localPath)
-        if (!source.isFile || source.length() != entity.sizeBytes) return
-        if (source.length() <= EAGER_HASH_LIMIT &&
-            (contentHash == null || Hashing.sha256(source) != contentHash)
-        ) {
-            return
-        }
-        val cleanup = localCopyDeleter.delete(listOf(localPath))
-        if (cleanup.deletedCount > 0) fileDao.setLocalPath(entity.id, null)
+        // User-owned originals are never deleted, regardless of old preferences.
     }
 
     private suspend fun verifySealed(

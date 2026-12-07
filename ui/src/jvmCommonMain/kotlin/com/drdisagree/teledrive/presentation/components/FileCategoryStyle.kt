@@ -27,7 +27,12 @@ fun FileCategory.label(): String = stringResource(
 )
 
 @Composable
-fun FileCategory.chartColor(): Color = when (this) {
+fun FileCategory.chartColor(): Color = if (com.drdisagree.teledrive.presentation.theme.LocalAppTheme.current == com.drdisagree.teledrive.domain.model.AppTheme.CRIMSON) {
+    when (this) {
+        FileCategory.IMAGE, FileCategory.AUDIO, FileCategory.ARCHIVE -> Color.White
+        else -> Color(0xFFDC0000)
+    }
+} else when (this) {
     FileCategory.IMAGE -> ChartPalette.Blue
     FileCategory.VIDEO -> ChartPalette.Violet
     FileCategory.AUDIO -> ChartPalette.Teal

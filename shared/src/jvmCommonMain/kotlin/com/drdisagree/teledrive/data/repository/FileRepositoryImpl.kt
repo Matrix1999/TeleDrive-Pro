@@ -482,7 +482,7 @@ class FileRepositoryImpl(
     override suspend fun freeUpSpace(): AppResult<LocalCleanup> =
         deleteLocalCopy(fileDao.reclaimableFileIds(activeChannel.id()))
 
-    override fun needsLocalCopyConsent(): Boolean = localCopyDeleter.needsUserConsent()
+    override fun needsLocalCopyConsent(): Boolean = false
 
     private suspend fun ancestorsOf(folderId: String?): List<String> {
         val chain = mutableListOf<String>()
@@ -757,26 +757,8 @@ class FileRepositoryImpl(
         return fileDao.byId(match.id)?.toDomain()
     }
 
-    override suspend fun deleteLocalCopy(ids: List<String>): AppResult<LocalCleanup> {
-        val kept = ids.chunked(SQL_BATCH).flatMapTo(mutableSetOf()) { fileDao.keptOfflineIds(it) }
-        val candidates = rowsByIds(ids - kept).filter { entity ->
-            entity.localPath != null &&
-                    entity.messageId != null &&
-                    entity.backupState == BackupState.BACKED_UP
-        }
-        if (candidates.isEmpty()) {
-            return AppResult.Success(LocalCleanup(0, keptOffline = kept.size))
-        }
-
-        val cleanup = localCopyDeleter.delete(candidates.mapNotNull { it.localPath })
-        if (cleanup.consentRequest != null) return AppResult.Success(cleanup)
-
-        val gone = candidates.filter { entity ->
-            entity.localPath?.let(localCopyDeleter::isGone) == true
-        }
-        gone.chunked(SQL_BATCH).forEach { batch -> fileDao.clearLocalPaths(batch.map { it.id }) }
-        return AppResult.Success(LocalCleanup(gone.size, keptOffline = kept.size))
-    }
+    override suspend fun deleteLocalCopy(ids: List<String>): AppResult<LocalCleanup> =
+        AppResult.Failure(AppError.UnsupportedOperation("Phone files are protected. Use your phone's file manager to delete them."))
 
     companion object {
         private const val MAX_FOLDER_DEPTH = 64

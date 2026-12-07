@@ -65,7 +65,7 @@ class CloudBackupDeletion(
         candidates.map { it.id }.chunked(400).forEach { batch ->
             paths.addAll(backups.sourcePathsForFiles(batch, chat))
         }
-        val existing = exclusions.enabled(chat).filter { it.type == ExclusionType.FILE_PATH }.map { it.value }.toSet()
+        val existing = exclusions.enabled(chat).filter { it.type == ExclusionType.FILE_PATH && !it.id.startsWith("cancelled-backup:") }.map { it.value }.toSet()
         for (path in paths - existing) {
             exclusions.upsert(ExclusionEntity(UUID.randomUUID().toString(), chat,
                 ExclusionType.FILE_PATH, path, true, System.currentTimeMillis()))

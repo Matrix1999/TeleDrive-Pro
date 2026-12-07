@@ -184,6 +184,7 @@ fun HomeScreen(
     onOpenCollection: (CollectionType) -> Unit,
     onOpenBackupSettings: () -> Unit,
     onOpenSecuritySettings: () -> Unit,
+    onFileAction: (String) -> Unit,
     viewModel: HomeViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -324,11 +325,16 @@ fun HomeScreen(
                 top = 8.dp,
                 bottom = 24.dp + LocalBottomBarInset.current
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "pro-brand") {
                 ProHomeBanner(state.totalFiles, state.remoteBytes, state.backedUpCount, state.pendingCount,
-                    onOpenTransfers = onOpenTransfers, onChooseFolders = onOpenBackupSettings, supportsBackup = capabilities.supportsAutoBackup)
+                    onOpenTransfers = onOpenTransfers, onBackup = {
+                        if (state.activeBackup != null) onOpenTransfers()
+                        else if (state.backupFoldersSelected) viewModel.scanNow()
+                        else onOpenBackupSettings()
+                    }, supportsBackup = capabilities.supportsAutoBackup,
+                    onFileAction = onFileAction, onArchive = { onOpenCollection(CollectionType.ARCHIVED) })
             }
             if (state.missingPermissions.isNotEmpty()) {
                 item(key = "permissions") {
@@ -655,7 +661,7 @@ private fun BackupCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
         ),
-        shape = MaterialTheme.shapes.extraLarge
+        shape = MaterialTheme.shapes.medium
     ) {
         val statusIcon = when {
             state.rebuilding -> Icons.Filled.CloudSync
@@ -676,7 +682,7 @@ private fun BackupCard(
                         )
                     )
                 )
-                .padding(20.dp)
+                .padding(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -685,13 +691,13 @@ private fun BackupCard(
                         .size(48.dp)
                         .clip(MaterialShapes.Cookie9Sided.toShape())
                         .background(
-                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
+                            MaterialTheme.colorScheme.primary
                         )
                 ) {
                     Icon(
                         imageVector = statusIcon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        tint = MaterialTheme.colorScheme.onPrimary
                     )
                 }
                 Spacer(Modifier.width(16.dp))
@@ -727,7 +733,7 @@ private fun BackupCard(
 
                             else -> stringResource(Res.string.app_backed_up)
                         },
-                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(

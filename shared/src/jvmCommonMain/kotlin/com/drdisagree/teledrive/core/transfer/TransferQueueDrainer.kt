@@ -170,7 +170,8 @@ class TransferQueueDrainer(
         // Independent uploads can run concurrently. Never modify the same file from two slots.
         val busyFiles = executing.values.mapNotNull { it.fileId }
         val next = nextClaimable(includeBackups, busyFiles) ?: return@withLock null
-        transferDao.setState(next.id, TransferState.RUNNING, System.currentTimeMillis())
+        if (transferDao.transitionState(next.id, TransferState.QUEUED, TransferState.RUNNING, System.currentTimeMillis()) == 0)
+            return@withLock null
         executing[next.id] = next
         next.id
     }
@@ -221,12 +222,13 @@ class TransferQueueDrainer(
                     attempt++
                     if (attempt > maxRetries) {
                         withContext(NonCancellable) {
-                            transferDao.setFailed(
+                            val changed = transferDao.setFailed(
                                 transferId,
                                 TransferState.FAILED,
                                 outcome.message,
                                 System.currentTimeMillis()
                             )
+                            if (changed == 0) return@withContext
                             current.fileId?.let { fileId ->
                                 fileDao.setBackupStateIfLocalOnly(fileId, BackupState.FAILED)
                             }
@@ -253,7 +255,7 @@ class TransferQueueDrainer(
 
     private suspend fun markState(transferId: String, state: TransferState) {
         withContext(NonCancellable) {
-            transferDao.setState(transferId, state, System.currentTimeMillis())
+            transferDao.transitionState(transferId, TransferState.RUNNING, state, System.currentTimeMillis())
         }
     }
 

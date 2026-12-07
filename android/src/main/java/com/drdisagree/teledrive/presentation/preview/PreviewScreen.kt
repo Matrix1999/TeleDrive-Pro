@@ -524,15 +524,6 @@ fun PreviewScreen(
                                             }
                                         )
                                     }
-                                    if (currentFile.hasRemoteCopy && currentFile.hasLocalCopy) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(Res.string.common_free_space)) },
-                                            onClick = {
-                                                showOverflow = false
-                                                viewModel.freeUpSpace(currentFile)
-                                            }
-                                        )
-                                    }
                                     DropdownMenuItem(
                                         text = {
                                             Text(

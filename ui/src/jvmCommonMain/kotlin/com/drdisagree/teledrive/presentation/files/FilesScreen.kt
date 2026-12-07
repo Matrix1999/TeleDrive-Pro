@@ -250,6 +250,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun FilesScreen(
     focusFileId: String? = null,
+    initialAction: String? = null,
     onOpenFolder: (String) -> Unit,
     onOpenCrumb: (String?) -> Unit,
     onOpenFile: (String, PreviewSequence) -> Unit,
@@ -268,7 +269,6 @@ fun FilesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreateFolder by remember { mutableStateOf(false) }
-    var confirmDeleteLocal by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showFileActions by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -292,6 +292,19 @@ fun FilesScreen(
         }
     }
 
+    var initialActionHandled by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(initialAction) {
+        if (!initialActionHandled && initialAction != null) {
+            initialActionHandled = true
+            when (initialAction) {
+                "upload" -> onPickUploads()
+                "folder" -> showCreateFolder = true
+                "download" -> snackbarHostState.showSnackbar("Select files or folders, then choose Download to phone storage.")
+                "link" -> snackbarHostState.showSnackbar("Select a backed-up file, then choose Copy link.")
+                "share" -> snackbarHostState.showSnackbar("Select files, then choose Share.")
+            }
+        }
+    }
     val deleteConsentLauncher = LocalDeleteConsentLauncher.current
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
@@ -378,14 +391,6 @@ fun FilesScreen(
                         label = stringResource(Res.string.common_upload),
                         icon = Icons.Filled.Upload
                     ) { viewModel.uploadSelected() }
-                )
-            }
-            if (filesOnly && state.capabilities.canFreeUpSpace) {
-                add(
-                    MenuAction(
-                        label = stringResource(Res.string.common_free_space),
-                        icon = Icons.Filled.CleaningServices
-                    ) { confirmDeleteLocal = true }
                 )
             }
             add(MenuAction(label = "Delete Telegram backups only", icon = Icons.Filled.DeleteOutline) {
@@ -1033,19 +1038,7 @@ fun FilesScreen(
             onDismiss = { confirmTrash = false }
         )
     }
-    if (confirmDeleteLocal) {
-        ConfirmDialog(
-            title = stringResource(Res.string.files_delete_local_copies),
-            message = stringResource(Res.string.files_only_files_verified_telegram),
-            confirmLabel = stringResource(Res.string.files_delete_local),
-            destructive = true,
-            onConfirm = {
-                confirmDeleteLocal = false
-                viewModel.deleteLocalCopies()
-            },
-            onDismiss = { confirmDeleteLocal = false }
-        )
-    }
+
     LaunchedEffect(Unit) {
         viewModel.editRequests.collect { request ->
             onEditNote(request.fileId, request.title)

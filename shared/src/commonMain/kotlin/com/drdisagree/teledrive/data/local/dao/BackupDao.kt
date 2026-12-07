@@ -19,6 +19,13 @@ interface BackupDao {
     @Update
     suspend fun updateSession(session: BackupSessionEntity)
 
+    @Query("""UPDATE backup_sessions SET totalFiles = :total, completedFiles = :completed,
+        failedFiles = :failed, totalBytes = :bytes, transferredBytes = :transferred,
+        status = :status, completedAt = :finishedAt
+        WHERE id = :id AND status != 'CANCELLED'""")
+    suspend fun updateUnlessCancelled(id: String, total: Int, completed: Int, failed: Int,
+        bytes: Long, transferred: Long, status: BackupSessionStatus, finishedAt: Long?): Int
+
     @Query("SELECT * FROM backup_sessions WHERE id = :id")
     suspend fun sessionById(id: String): BackupSessionEntity?
 

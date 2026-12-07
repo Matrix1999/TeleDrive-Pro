@@ -21,26 +21,18 @@ open class CountingBackupSessionTracker(
 
         val counts = countSession(transferDao.bySession(id))
         val wasRunning = session.status != BackupSessionStatus.COMPLETED
-        backupDao.updateSession(
-            session.copy(
-                totalFiles = counts.totalFiles,
-                completedFiles = counts.completedFiles,
-                failedFiles = counts.failedFiles,
-                totalBytes = counts.totalBytes,
-                transferredBytes = counts.transferredBytes,
-                status = when {
-                    counts.settled && counts.totalFiles == 0 -> BackupSessionStatus.CANCELLED
-                    counts.settled -> BackupSessionStatus.COMPLETED
-                    counts.allPaused -> BackupSessionStatus.PAUSED
-                    else -> BackupSessionStatus.RUNNING
-                },
-                completedAt = if (counts.settled) {
-                    System.currentTimeMillis()
-                } else {
-                    session.completedAt
-                }
-            )
+        val updated = backupDao.updateUnlessCancelled(
+            id, counts.totalFiles, counts.completedFiles, counts.failedFiles,
+            counts.totalBytes, counts.transferredBytes,
+            when {
+                counts.settled && counts.totalFiles == 0 -> BackupSessionStatus.CANCELLED
+                counts.settled -> BackupSessionStatus.COMPLETED
+                counts.allPaused -> BackupSessionStatus.PAUSED
+                else -> BackupSessionStatus.RUNNING
+            },
+            if (counts.settled) System.currentTimeMillis() else session.completedAt
         )
+        if (updated == 0) return
 
         if (counts.settled && wasRunning && counts.totalFiles > 0) {
             onSessionSettled(counts)

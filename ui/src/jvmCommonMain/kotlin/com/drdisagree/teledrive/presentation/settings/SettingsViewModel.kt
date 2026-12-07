@@ -78,7 +78,8 @@ class SettingsViewModel(
     val permissionChecker: PermissionChecker,
     private val updateChecker: UpdateChecker,
     private val debugLogRecorder: DebugLogRecorder,
-    private val spaceCleanupScheduler: SpaceCleanupScheduler
+    private val spaceCleanupScheduler: SpaceCleanupScheduler,
+    private val cloudBackupDeletion: com.drdisagree.teledrive.data.repository.CloudBackupDeletion
 ) : ViewModel() {
 
     private val user = MutableStateFlow<TelegramUser?>(null)
@@ -305,33 +306,31 @@ class SettingsViewModel(
     }
 
     fun freeUpSpace() {
-        if (!fileRepository.needsLocalCopyConsent()) {
-            spaceCleanupScheduler.freeUpSpace()
-            _messages.tryEmit(UiText.Resource(Res.string.settings_free_up_space_started))
-            return
-        }
-        viewModelScope.launch {
-            when (val result = fileRepository.freeUpSpace()) {
-                is AppResult.Success -> {
-                    val consent = result.value.consentRequest
-                    if (consent != null) {
-                        _deleteConsentRequests.tryEmit(consent)
-                    } else {
-                        _messages.tryEmit(
-                            if (result.value.deletedCount == 0) {
-                                UiText.Resource(Res.string.settings_nothing_to_remove)
-                            } else {
-                                UiText.Resource(
-                                    Res.string.files_removed_local_copies,
-                                    result.value.deletedCount
-                                )
-                            }
-                        )
-                    }
-                }
+        _messages.tryEmit(UiText.Plain("Phone files are protected."))
+    }
 
-                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
-            }
+    private val _deletingCloudBackups = MutableStateFlow(false)
+    val deletingCloudBackups = _deletingCloudBackups.asStateFlow()
+
+    fun openCloudFiles(onOpen: () -> Unit) {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(cloudOnlyBrowsing = true) }
+            onOpen()
+        }
+    }
+
+    fun deleteAllCloudBackups() {
+        if (_deletingCloudBackups.value) return
+        _deletingCloudBackups.value = true
+        viewModelScope.launch {
+            try {
+                val result = withContext(NonCancellable) {
+                    cloudBackupDeletion.remove(emptySet(), emptySet(), true)
+                }
+                _messages.tryEmit(UiText.Plain(result.message ?: "Deleted ${result.removed} Telegram backups; ${result.failed} failed. Phone files unchanged."))
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { _messages.tryEmit(UiText.Plain("Cloud deletion interrupted. Check the drive before retrying.")) }
+            finally { _deletingCloudBackups.value = false }
         }
     }
 

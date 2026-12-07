@@ -38,7 +38,8 @@ class TransferRepositoryImpl(
     private val settingsRepository: SettingsRepository,
     private val validateUpload: ValidateUploadUseCase,
     private val storageInspector: StorageInspector,
-    private val backupSessionTracker: BackupSessionTracker
+    private val backupSessionTracker: BackupSessionTracker,
+    private val exclusionDao: com.drdisagree.teledrive.data.local.dao.ExclusionDao
 ) : TransferRepository {
 
     private val enqueueLock = Mutex()
@@ -164,7 +165,11 @@ class TransferRepositoryImpl(
             for (fileId in chunk) {
                 if (fileId in alreadyQueued) continue
                 val entity = fileDao.byId(fileId) ?: continue
-                if (entity.localPath == null) continue
+                val source = entity.localPath ?: continue
+                if (type == TransferType.BACKUP && exclusionDao.enabled(entity.chatId).any {
+                    it.type == com.drdisagree.teledrive.domain.model.ExclusionType.FILE_PATH &&
+                        it.value.equals(source, ignoreCase = true)
+                }) continue
                 val scratch = if (prefs.encryptFiles) {
                     minOf(entity.sizeBytes, FileParts.PART_SIZE)
                 } else {
@@ -298,13 +303,28 @@ class TransferRepositoryImpl(
         }
     }
 
-    override suspend fun cancel(id: String) {
-        val transfer = transferDao.byId(id) ?: return
-        if (transfer.state.isTerminal) {
-            transferDao.deleteByIds(listOf(id))
-        } else {
+    // Cancellation is a persisted source-path exclusion, independent of transfer history.
+    internal suspend fun suppressCancelledBackup(transfer: TransferEntity) {
+        if (transfer.type != TransferType.BACKUP) return
+        val file = transfer.fileId?.let { fileDao.byId(it) } ?: return
+        val path = file.localPath ?: return
+        exclusionDao.insertIfAbsent(com.drdisagree.teledrive.data.local.entity.ExclusionEntity(
+            "cancelled-backup:" + UUID.randomUUID(), file.chatId,
+            com.drdisagree.teledrive.domain.model.ExclusionType.FILE_PATH, path, true, System.currentTimeMillis()
+        ))
+    }
+
+    internal suspend fun clearCancelledBackups(chatId: Long?) =
+        exclusionDao.clearCancelledBackups(chatId)
+
+    override suspend fun cancel(id: String) = enqueueLock.withLock {
+        val transfer = transferDao.byId(id) ?: return@withLock
+        if (transfer.state != TransferState.COMPLETED && transfer.state != TransferState.CANCELLED) {
+            suppressCancelledBackup(transfer)
             transferDao.setState(id, TransferState.CANCELLED, System.currentTimeMillis())
             transfer.fileId?.let { fileDao.setBackupStateIfLocalOnly(it, BackupState.NONE) }
+        } else {
+            transferDao.deleteByIds(listOf(id))
         }
         syncFileStates()
         backupSessionTracker.refresh(transfer.backupSessionId)
@@ -329,9 +349,15 @@ class TransferRepositoryImpl(
     }
 
     override suspend fun cancelAll() {
-        transferDao.cancelAll(System.currentTimeMillis())
-        syncFileStates()
-        backupSessionTracker.refreshActive()
+        BackupScanGate.mutex.withLock {
+            enqueueLock.withLock {
+                settingsRepository.update { it.copy(autoBackupEnabled = false) }
+                transferDao.cancellableBackups().forEach { suppressCancelledBackup(it) }
+                transferDao.cancelAll(System.currentTimeMillis())
+                syncFileStates()
+                backupSessionTracker.refreshActive()
+            }
+        }
     }
 
     override suspend fun retry(id: String) {

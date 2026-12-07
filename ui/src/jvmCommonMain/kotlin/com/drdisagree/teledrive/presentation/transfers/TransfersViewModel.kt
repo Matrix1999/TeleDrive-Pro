@@ -8,11 +8,13 @@ import com.drdisagree.teledrive.domain.repository.TransferRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class TransfersViewModel(
-    private val transferRepository: TransferRepository
+    private val transferRepository: TransferRepository,
+    private val settingsRepository: com.drdisagree.teledrive.domain.repository.SettingsRepository
 ) : ViewModel() {
 
     private val rows = combine(
@@ -53,6 +55,14 @@ class TransfersViewModel(
             loading = false
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TransfersUiState())
+
+    val highSpeed = settingsRepository.preferences
+        .map { it.transferConcurrency == 6 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setHighSpeed(enabled: Boolean) = launch {
+        settingsRepository.update { it.copy(transferConcurrency = if (enabled) 6 else 4) }
+    }
 
     fun pause(id: String) = launch { transferRepository.pause(id) }
 

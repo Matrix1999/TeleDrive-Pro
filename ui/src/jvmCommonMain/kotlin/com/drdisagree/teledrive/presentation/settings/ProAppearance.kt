@@ -27,7 +27,10 @@ val LocalLauncherEmblemAction = staticCompositionLocalOf<((HomeEmblem) -> Boolea
 internal fun ProAppearance(theme: AppTheme, emblem: HomeEmblem, onTheme: (AppTheme)->Unit, onEmblem: (HomeEmblem)->Unit) {
     val applyLauncher = LocalLauncherEmblemAction.current
     var launcherMessage by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text("APPEARANCE", style = MaterialTheme.typography.titleMedium)
+        Text("Customize the look and feel of TeleDrive Pro.", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
         Text("THEME", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         AppTheme.entries.forEach { choice ->
             val colors = themePalette(choice)
@@ -35,10 +38,10 @@ internal fun ProAppearance(theme: AppTheme, emblem: HomeEmblem, onTheme: (AppThe
                 modifier = Modifier.fillMaxWidth().clickable { onTheme(choice) },
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, if (theme == choice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                border = if (theme == choice) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
             ) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.size(64.dp,44.dp).clip(RoundedCornerShape(8.dp)).background(colors.background).padding(6.dp),
+                Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.size(48.dp,34.dp).clip(RoundedCornerShape(8.dp)).background(colors.background).padding(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.fillMaxWidth(.7f).height(6.dp).background(colors.primary,RoundedCornerShape(3.dp)))
                         Box(Modifier.fillMaxWidth().height(8.dp).background(colors.surfaceContainerHighest,RoundedCornerShape(3.dp)))
@@ -48,10 +51,11 @@ internal fun ProAppearance(theme: AppTheme, emblem: HomeEmblem, onTheme: (AppThe
                         Text(choice.label, style=MaterialTheme.typography.titleSmall)
                         Text(choice.description, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    RadioButton(selected=theme==choice,onClick=null)
+                    RadioButton(selected=theme==choice,onClick=null, modifier=Modifier.size(24.dp))
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
         Text("HOME EMBLEM", style=MaterialTheme.typography.labelLarge, color=MaterialTheme.colorScheme.primary)
         Text("Choose your in-app logo independently of the theme.",style=MaterialTheme.typography.bodySmall)
         HomeEmblem.entries.chunked(3).forEach { choices ->
@@ -61,9 +65,9 @@ internal fun ProAppearance(theme: AppTheme, emblem: HomeEmblem, onTheme: (AppThe
                         shape=MaterialTheme.shapes.medium, color=MaterialTheme.colorScheme.surfaceContainerLow,
                         border=BorderStroke(1.dp,if(emblem==choice) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)) {
                         Column(Modifier.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                            ProEmblem(Modifier.size(60.dp),choice)
+                            ProEmblem(Modifier.size(48.dp),choice)
                             Text(choice.label,style=MaterialTheme.typography.labelSmall, textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                            RadioButton(selected=emblem==choice,onClick=null)
+                            RadioButton(selected=emblem==choice,onClick=null,modifier=Modifier.size(24.dp))
                         }
                     }
                 }

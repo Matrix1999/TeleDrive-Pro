@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -409,7 +410,7 @@ private fun FloatingNavigationBar(
                         .width(pillWidth)
                         .height(PILL_HEIGHT)
                         .background(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            color = MaterialTheme.colorScheme.primary,
                             shape = CircleShape
                         )
                 )
@@ -447,41 +448,23 @@ private fun NavigationPillItem(
 ) {
     val contentColor by animateColorAsState(
         targetValue = if (selected) {
-            MaterialTheme.colorScheme.onSecondaryContainer
+            MaterialTheme.colorScheme.onPrimary
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         label = "navItemColor"
     )
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
+    Column(
+        modifier = modifier.clip(CircleShape)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = ITEM_PADDING, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = ITEM_PADDING, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        AnimatedVisibility(
-            visible = selected,
-            enter = expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
-            exit = shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = destination.selectedIcon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-            }
-        }
-        Text(
-            text = stringResource(destination.labelRes),
-            style = MaterialTheme.typography.labelLarge,
-            color = contentColor,
-            maxLines = 1
-        )
+        Icon(destination.selectedIcon, contentDescription = null,
+            tint = contentColor, modifier = Modifier.size(20.dp))
+        Text(stringResource(destination.labelRes), style = MaterialTheme.typography.labelSmall,
+            color = contentColor, maxLines = 1)
     }
 }
 
@@ -493,10 +476,10 @@ private fun barSlideSpec() = tween<IntOffset>(
 
 private val BAR_CORNER = 32.dp
 private val BAR_MARGIN = 12.dp
-private val BAR_HEIGHT = 64.dp
-private val PILL_HEIGHT = 44.dp
+private val BAR_HEIGHT = 58.dp
+private val PILL_HEIGHT = 48.dp
 private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
-private val ITEM_PADDING = 12.dp
+private val ITEM_PADDING = 10.dp
 
 private fun NavDestination?.belongsTo(destination: TopLevelDestination, rail: Boolean): Boolean {
     if (this == null) return false

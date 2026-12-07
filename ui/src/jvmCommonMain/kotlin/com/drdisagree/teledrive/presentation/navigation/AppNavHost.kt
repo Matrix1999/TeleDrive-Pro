@@ -83,6 +83,7 @@ fun AppNavHost(
                             Route.SettingsSection(SettingsSectionType.BACKUP.name)
                         )
                     },
+                    onFileAction = { navController.navigateOnce(Route.Files(initialAction = it)) },
                     onOpenSecuritySettings = {
                         navController.navigateOnce(
                             Route.SettingsSection(SettingsSectionType.SECURITY.name)
@@ -97,6 +98,7 @@ fun AppNavHost(
                 val isRoot = filesRoute.folderId == null
                 FilesScreen(
                     focusFileId = filesRoute.focusFileId,
+                    initialAction = filesRoute.initialAction,
                     onOpenFolder = { navController.navigateOnce(Route.Files(it)) },
                     onOpenCrumb = { folderId ->
                         val route = Route.Files(folderId)
@@ -213,6 +215,7 @@ fun AppNavHost(
                 onBack = { navController.popBackStackOnce() },
                 onOpenExclusions = { navController.navigateOnce(Route.Exclusions) },
                 onOpenProxy = { navController.navigateOnce(Route.Proxy) },
+                onOpenCloudFiles = { navController.navigateOnce(Route.Files()) },
                 onLoggedOut = {
                     navController.navigateOnce(Route.Onboarding) {
                         popUpTo(0) { inclusive = true }

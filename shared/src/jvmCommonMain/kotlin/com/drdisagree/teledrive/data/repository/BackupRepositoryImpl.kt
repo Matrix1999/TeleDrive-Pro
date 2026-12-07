@@ -92,6 +92,7 @@ class BackupRepositoryImpl(
             )
         }
 
+        if (trigger == BackupTrigger.MANUAL) transferRepository.clearCancelledBackups(activeChatId)
         backupDao.deleteOrphanedRecords()
         val exclusions = exclusionRepository.getEnabled()
         val maxSizeBytes = prefs.backupMaxFileSizeMb.toLong() * 1024 * 1024
@@ -355,17 +356,17 @@ class BackupRepositoryImpl(
     }
 
     override suspend fun cancelBackup(sessionId: String) {
-        for (transfer in transferDao.bySession(sessionId)) {
-            if (!transfer.state.isTerminal) {
-                cancelTransfer(transfer)
+        scanLock.withLock {
+            settingsRepository.update { it.copy(autoBackupEnabled = false) }
+            for (transfer in transferDao.bySession(sessionId)) {
+                if (transfer.state != TransferState.COMPLETED && transfer.state != TransferState.CANCELLED) {
+                    transferRepository.suppressCancelledBackup(transfer)
+                    cancelTransfer(transfer)
+                }
             }
+            fileDao.deleteCancelledBackupEntries()
+            backupDao.setSessionStatus(sessionId, BackupSessionStatus.CANCELLED, System.currentTimeMillis())
         }
-        fileDao.deleteCancelledBackupEntries()
-        backupDao.setSessionStatus(
-            sessionId,
-            BackupSessionStatus.CANCELLED,
-            System.currentTimeMillis()
-        )
     }
 
     override suspend fun syncActiveSessionWithSelection() {

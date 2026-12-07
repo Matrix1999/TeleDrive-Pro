@@ -201,6 +201,7 @@ fun SettingsSectionScreen(
     onBack: () -> Unit,
     onOpenExclusions: () -> Unit,
     onOpenProxy: () -> Unit,
+    onOpenCloudFiles: () -> Unit,
     onLoggedOut: () -> Unit,
     viewModel: SettingsViewModel = koinViewModel()
 ) {
@@ -275,7 +276,7 @@ fun SettingsSectionScreen(
                 SettingsSectionType.STORAGE -> StorageSection(
                     state = state,
                     viewModel = viewModel,
-                    onClearCache = { confirmClearCache = true }
+                    onOpenCloudFiles = onOpenCloudFiles
                 )
 
                 SettingsSectionType.PERMISSIONS ->
@@ -611,70 +612,52 @@ private fun BackupSection(
 private fun StorageSection(
     state: SettingsUiState,
     viewModel: SettingsViewModel,
-    onClearCache: () -> Unit
+    onOpenCloudFiles: () -> Unit
 ) {
     val prefs = state.preferences
-    val reclaimable by viewModel.reclaimableBytes.collectAsStateWithLifecycle()
-    var showTrashDialog by remember { mutableStateOf(false) }
-    var confirmFreeUpSpace by remember { mutableStateOf(false) }
-    var confirmClearThumbnails by remember { mutableStateOf(false) }
-
-    if (confirmClearThumbnails) {
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    val deleting by viewModel.deletingCloudBackups.collectAsStateWithLifecycle()
+    if (confirmDeleteAll) {
         ConfirmDialog(
-            title = stringResource(Res.string.settings_clear_thumbnails_title),
-            message = stringResource(Res.string.settings_gallery_previews_regenerated_browse),
-            confirmLabel = stringResource(Res.string.common_clear),
-            onConfirm = {
-                confirmClearThumbnails = false
-                viewModel.clearThumbnails()
-            },
-            onDismiss = { confirmClearThumbnails = false }
-        )
-    }
-
-    if (confirmFreeUpSpace) {
-        ConfirmDialog(
-            title = stringResource(
-                Res.string.settings_free_up_space_title,
-                Formatters.bytes(reclaimable)
-            ),
-            message = stringResource(Res.string.settings_local_copies_files_already),
-            confirmLabel = stringResource(Res.string.common_free_space),
+            title = "Permanently delete all Telegram backups?",
+            message = "Every indexed backup in this Telegram drive will be permanently removed. Cloud-only files will be lost. Your phone files and private channel are kept. Known local source paths will be excluded from automatic reupload.",
+            confirmLabel = "Delete all Telegram backups",
             destructive = true,
-            onConfirm = {
-                confirmFreeUpSpace = false
-                viewModel.freeUpSpace()
-            },
-            onDismiss = { confirmFreeUpSpace = false }
+            onConfirm = { confirmDeleteAll = false; viewModel.deleteAllCloudBackups() },
+            onDismiss = { confirmDeleteAll = false }
         )
     }
-
-    if (showTrashDialog) {
-        ChoiceDialog(
-            title = stringResource(Res.string.settings_auto_clear_trash),
-            options = trashDayOptions.map { it to trashDaysLabel(it) },
-            selected = prefs.trashAutoClearDays,
-            onSelect = { days ->
-                showTrashDialog = false
-                viewModel.update { it.copy(trashAutoClearDays = days) }
-            },
-            onDismiss = { showTrashDialog = false }
-        )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("TELEGRAM STORAGE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(8.dp))
+        Text("Manage your cloud backups. TeleDrive never deletes your phone originals.", style = MaterialTheme.typography.bodyMedium)
     }
-
+    SettingsGroup {
+        add {
+            SettingsClickRow(
+                title = "Manage Telegram files and folders",
+                subtitle = "Select one file, multiple files or folders to permanently delete their cloud copies.",
+                onClick = { viewModel.openCloudFiles(onOpenCloudFiles) }
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = if (deleting) "Deleting Telegram backups…" else "Delete all Telegram backups",
+                subtitle = "Permanently remove cloud files in the active drive. Phone files remain unchanged.",
+                onClick = { if (!deleting) confirmDeleteAll = true }
+            )
+        }
+    }
     val downloadLocationConfigurable = LocalDownloadLocationConfigurable.current
     val downloadFolderPicker = LocalFolderPicker.current
     SettingsGroup {
         add(visible = downloadLocationConfigurable) {
             SettingsClickRow(
                 title = stringResource(Res.string.settings_download_location),
-                subtitle = prefs.downloadDirectory
-                    ?: stringResource(Res.string.settings_download_location_default),
+                subtitle = prefs.downloadDirectory ?: stringResource(Res.string.settings_download_location_default),
                 onClick = {
                     downloadFolderPicker.pick { result ->
-                        if (result is PickResult.Picked) {
-                            viewModel.update { it.copy(downloadDirectory = result.path) }
-                        }
+                        if (result is PickResult.Picked) viewModel.update { it.copy(downloadDirectory = result.path) }
                     }
                 }
             )
@@ -684,71 +667,6 @@ private fun StorageSection(
                 title = stringResource(Res.string.settings_download_location_reset),
                 subtitle = stringResource(Res.string.settings_download_location_default),
                 onClick = { viewModel.update { it.copy(downloadDirectory = null) } }
-            )
-        }
-        add {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.settings_delete_after_upload),
-                subtitle = stringResource(Res.string.settings_delete_after_upload_summary),
-                checked = prefs.deleteAfterUpload,
-                onChange = { value ->
-                    viewModel.update { it.copy(deleteAfterUpload = value) }
-                }
-            )
-        }
-        add {
-            SettingsClickRow(
-                title = stringResource(Res.string.common_free_space),
-                subtitle = if (reclaimable > 0) {
-                    stringResource(
-                        Res.string.settings_free_up_subtitle,
-                        Formatters.bytes(reclaimable)
-                    )
-                } else {
-                    stringResource(Res.string.settings_free_up_none)
-                },
-                onClick = {
-                    if (reclaimable > 0) {
-                        confirmFreeUpSpace = true
-                    } else {
-                        viewModel.reportNothingToFree()
-                    }
-                }
-            )
-        }
-        add {
-            SettingsClickRow(
-                title = stringResource(Res.string.settings_clear_cache_action),
-                subtitle = stringResource(
-                    Res.string.settings_cache_current_size,
-                    Formatters.bytes(state.cacheStats.totalBytes)
-                ),
-                onClick = onClearCache
-            )
-        }
-        add {
-            SettingsClickRow(
-                title = stringResource(Res.string.settings_clear_thumbnails_action),
-                subtitle = Formatters.bytes(state.cacheStats.thumbnailBytes),
-                onClick = { confirmClearThumbnails = true }
-            )
-        }
-        add {
-            SettingsSliderRow(
-                title = stringResource(Res.string.settings_cache_limit),
-                value = prefs.maxCacheSizeMb / 256,
-                range = 1..16,
-                onChange = { value ->
-                    viewModel.update { it.copy(maxCacheSizeMb = value * 256) }
-                },
-                valueLabel = { Formatters.bytes(it * 256L * 1024 * 1024) }
-            )
-        }
-        add {
-            SettingsClickRow(
-                title = stringResource(Res.string.settings_auto_clear_trash),
-                subtitle = trashDaysLabel(prefs.trashAutoClearDays),
-                onClick = { showTrashDialog = true }
             )
         }
     }

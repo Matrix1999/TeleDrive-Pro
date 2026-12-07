@@ -28,6 +28,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -119,6 +125,16 @@ fun TransfersScreen(
     var confirmClearFinished by remember { mutableStateOf(false) }
     var confirmCancelAll by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("All") }
+    val highSpeed by viewModel.highSpeed.collectAsStateWithLifecycle()
+    val running = state.active.filter { it.state == TransferState.RUNNING }
+    val queued = state.active.filter { it.state == TransferState.QUEUED }
+    val visibleRunning = running.takeIf { filter == "All" || filter == "Running" }.orEmpty()
+    val visibleQueued = queued.takeIf { filter == "All" || filter == "Queued" }.orEmpty()
+    val visiblePaused = state.paused.takeIf { filter == "All" || filter == "Paused" }.orEmpty()
+    val visibleFailed = state.failed.takeIf { filter == "All" || filter == "Failed" }.orEmpty()
+    val visibleDone = state.completed.takeIf { filter == "All" || filter == "Done" }.orEmpty()
+
 
     if (confirmClearFinished) {
         ConfirmDialog(
@@ -136,7 +152,7 @@ fun TransfersScreen(
     if (confirmCancelAll) {
         ConfirmDialog(
             title = stringResource(Res.string.transfers_cancel_transfers),
-            message = stringResource(Res.string.transfers_queued_running_paused_failed),
+            message = "Cancel queued, running, paused and failed transfers. Automatic backup will turn off. To back up cancelled files again, tap Scan now.",
             confirmLabel = stringResource(Res.string.transfers_cancel),
             destructive = true,
             onConfirm = {
@@ -214,27 +230,19 @@ fun TransfersScreen(
             )
         }
     ) { padding ->
-        val isEmpty = state.active.isEmpty() && state.paused.isEmpty() &&
-                state.failed.isEmpty() && state.completed.isEmpty()
-        if (isEmpty && !state.loading) {
-            EmptyState(
-                icon = Icons.Outlined.SwapVert,
-                title = stringResource(Res.string.transfers_no_transfers),
-                description = stringResource(Res.string.transfers_uploads_downloads_appear_here),
-                modifier = Modifier.padding(padding)
-            )
-            return@Scaffold
-        }
         val activeTitle = stringResource(Res.string.transfers_section_active)
         val pausedTitle = stringResource(Res.string.transfers_section_paused)
         val finishedTitle = stringResource(Res.string.transfers_section_finished)
         val failedTitle = failedSectionTitle(state.failed)
-        val rows = buildList {
+        val rows = buildList<TransferTask?> {
+            add(null)
+            add(null)
             listOf(
-                state.active to state.activeTotal,
-                state.paused to state.pausedTotal,
-                state.failed to state.failedTotal,
-                state.completed to state.completedTotal
+                visibleRunning to visibleRunning.size,
+                visibleQueued to (state.activeTotal - running.size).coerceAtLeast(visibleQueued.size),
+                visiblePaused to state.pausedTotal,
+                visibleFailed to state.failedTotal,
+                visibleDone to state.completedTotal
             ).forEach { (transfers, total) ->
                 if (transfers.isEmpty()) return@forEach
                 add(null)
@@ -263,9 +271,29 @@ fun TransfersScreen(
                 .fillMaxSize()
                 .keyboardCollection(keyboard, rows.count { it != null }, shortcuts),
             contentPadding = padding.add(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            section("active", activeTitle, state.active, state.activeTotal) { transfer ->
+            item(key = "filters") {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("All", "Running", "Queued", "Done", "Paused", "Failed").forEach { choice ->
+                        FilterChip(selected = filter == choice, onClick = { filter = choice }, label = { Text(choice) })
+                    }
+                }
+            }
+            item(key = "speed") {
+                OutlinedCard(Modifier.fillMaxWidth(), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Bolt, null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text("HIGH SPEED MODE", style = MaterialTheme.typography.titleSmall)
+                            Text("Up to six parallel transfers", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = highSpeed, onCheckedChange = viewModel::setHighSpeed)
+                    }
+                }
+            }
+            section("active", "ACTIVE TRANSFERS", visibleRunning, visibleRunning.size) { transfer ->
                 TransferRow(
                     transfer = transfer,
                     primaryIcon = Icons.Filled.Pause,
@@ -276,7 +304,13 @@ fun TransfersScreen(
                     modifier = itemModifier(transfer)
                 )
             }
-            section("paused", pausedTitle, state.paused, state.pausedTotal) { transfer ->
+            section("queued", "QUEUED", visibleQueued, (state.activeTotal - running.size).coerceAtLeast(visibleQueued.size)) { transfer ->
+                TransferRow(transfer = transfer, primaryIcon = Icons.Filled.Pause,
+                    primaryLabel = stringResource(Res.string.common_pause),
+                    onPrimary = { viewModel.pause(transfer.id) }, onCancel = { viewModel.cancel(transfer.id) },
+                    actionsFocusable = actionsFocusable(transfer), modifier = itemModifier(transfer))
+            }
+            section("paused", pausedTitle, visiblePaused, state.pausedTotal) { transfer ->
                 TransferRow(
                     transfer = transfer,
                     primaryIcon = Icons.Filled.PlayArrow,
@@ -287,7 +321,7 @@ fun TransfersScreen(
                     modifier = itemModifier(transfer)
                 )
             }
-            section("failed", failedTitle, state.failed, state.failedTotal) { transfer ->
+            section("failed", failedTitle, visibleFailed, state.failedTotal) { transfer ->
                 TransferRow(
                     transfer = transfer,
                     primaryIcon = Icons.Filled.Refresh,
@@ -298,7 +332,7 @@ fun TransfersScreen(
                     modifier = itemModifier(transfer)
                 )
             }
-            section("finished", finishedTitle, state.completed, state.completedTotal) { transfer ->
+            section("finished", finishedTitle, visibleDone, state.completedTotal) { transfer ->
                 TransferRow(transfer = transfer, modifier = itemModifier(transfer))
             }
         }
@@ -387,21 +421,21 @@ private fun TransferRow(
     OutlinedCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         modifier = modifier
             .semantics(mergeDescendants = true) {}
-            .clip(MaterialTheme.shapes.large)
+            .clip(MaterialTheme.shapes.medium)
             .indication(interactionSource, ripple())
             .focusable(interactionSource = interactionSource)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TransferThumbnail(transfer = transfer)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = transfer.displayName,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -463,10 +497,10 @@ private fun TransferRow(
                 transfer.state == TransferState.PAUSED
             ) {
                 Spacer(Modifier.height(10.dp))
-                LinearWavyProgressIndicator(
+                LinearProgressIndicator(
                     progress = { transfer.progress },
-                    amplitude = { if (transfer.state == TransferState.RUNNING) 1f else 0f },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .18f)
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(

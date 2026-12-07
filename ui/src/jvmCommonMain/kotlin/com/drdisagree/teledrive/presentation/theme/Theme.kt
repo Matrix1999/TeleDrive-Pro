@@ -21,8 +21,28 @@ fun themePalette(theme: AppTheme, systemDark: Boolean = false): ColorScheme {
         surfaceContainerLow = Color.White, surfaceContainer = Color(0xFFF1F5F9),
         surfaceContainerHigh = Color(0xFFE2E8F0), surfaceContainerHighest = Color(0xFFDBEAFE)
     )
+    if (theme == AppTheme.CRIMSON) {
+        val red = Color(0xFFDC0000)
+        val black = Color.Black
+        val white = Color.White
+        return darkColorScheme(
+            primary = red, onPrimary = white, primaryContainer = black, onPrimaryContainer = white,
+            secondary = red, onSecondary = white, secondaryContainer = black, onSecondaryContainer = white,
+            tertiary = red, onTertiary = white, tertiaryContainer = black, onTertiaryContainer = white,
+            background = black, onBackground = white, surface = black, onSurface = white,
+            surfaceVariant = black, onSurfaceVariant = white, surfaceTint = black,
+            surfaceContainerLowest = black, surfaceContainerLow = black, surfaceContainer = black,
+            surfaceContainerHigh = black, surfaceContainerHighest = black, surfaceBright = black, surfaceDim = black,
+            outline = red, outlineVariant = red, scrim = black,
+            inverseSurface = black, inverseOnSurface = white, inversePrimary = red,
+            error = red, onError = white, errorContainer = black, onErrorContainer = white,
+            primaryFixed = red, primaryFixedDim = red, onPrimaryFixed = white, onPrimaryFixedVariant = white,
+            secondaryFixed = red, secondaryFixedDim = red, onSecondaryFixed = white, onSecondaryFixedVariant = white,
+            tertiaryFixed = red, tertiaryFixedDim = red, onTertiaryFixed = white, onTertiaryFixedVariant = white
+        )
+    }
     val (base, accent, card) = when (theme) {
-        AppTheme.CRIMSON -> Triple(0xFF000000, 0xFFDC0000, 0xFF101010)
+        AppTheme.CRIMSON -> error("Handled above")
         AppTheme.OCEAN -> Triple(0xFF020617, 0xFF0EA5E9, 0xFF0C1B30)
         AppTheme.EMERALD -> Triple(0xFF022019, 0xFF10B981, 0xFF0D3128)
         AppTheme.VIOLET -> Triple(0xFF160B29, 0xFFA78BFA, 0xFF24143E)
