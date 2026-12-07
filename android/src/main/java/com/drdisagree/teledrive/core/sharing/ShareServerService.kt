@@ -64,6 +64,7 @@ internal class ShareServerService : Service() {
         val store = ShareStore(this)
         val chatId = store.activeChat
         if (chatId == 0L || telegram.authState.value != TelegramAuthState.Ready) {
+            state.value = "Select a drive and sign in before starting sharing."
             stopSelf()
             return START_NOT_STICKY
         }
@@ -98,6 +99,7 @@ internal class ShareServerService : Service() {
         val http = ShareHttpServer(store, files, sources, listener, challenge)
         healthChallenge = challenge
         server = http
+        if (token != null) TunnelConsole.status("Connecting")
         state.value = RUNNING
         scope.launch(Dispatchers.IO) {
             http.accept()
@@ -126,13 +128,15 @@ internal class ShareServerService : Service() {
         tunnel = null
         runCatching { server?.close() }
         scope.cancel()
-        if (state.value == RUNNING) state.value = STOPPED
+        if (state.value in setOf(RUNNING, STARTING, STOPPING)) state.value = STOPPED
         super.onDestroy()
     }
 
     companion object {
         const val RUNNING = "Running"
         const val STOPPED = "Stopped"
+        const val STARTING = "Starting sharing server"
+        const val STOPPING = "Stopping sharing server"
         private const val STOP = "com.drdisagree.teledrive.STOP_SHARING"
         private const val NOTIFICATION_ID = 1078
         private val state = MutableStateFlow(STOPPED)
@@ -141,11 +145,20 @@ internal class ShareServerService : Service() {
             private set
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, ShareServerService::class.java))
+            if (state.value == RUNNING || state.value == STARTING) return
+            state.value = STARTING
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, ShareServerService::class.java))
+            } catch (e: Exception) {
+                state.value = "Could not start sharing server."
+                throw e
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, ShareServerService::class.java))
+            if (state.value == RUNNING || state.value == STARTING) state.value = STOPPING
+            if (!context.stopService(Intent(context, ShareServerService::class.java)) && state.value == STOPPING)
+                state.value = STOPPED
         }
     }
 }

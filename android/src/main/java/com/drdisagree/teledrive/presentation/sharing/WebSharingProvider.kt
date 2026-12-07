@@ -16,6 +16,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -80,12 +87,20 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     var recoveredChat by remember { mutableStateOf<Long?>(null) }
     var recoveryMessage by remember { mutableStateOf("Restoring sharing settings…") }
     var retry by remember { mutableStateOf(0) }
+    var recoveryStage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(chat, auth, prefs.keyBackupCreated, retry) {
         recoveredChat = null
-        if (auth != TelegramAuthState.Ready || chat == null) return@LaunchedEffect
+        if (auth != TelegramAuthState.Ready || chat == null) {
+            recoveryStage = null
+            recoveryMessage = "Sign in and select a Telegram drive first."
+            return@LaunchedEffect
+        }
+        recoveryStage = "Checking sharing recovery"
         recoveryMessage = "Restoring encrypted sharing settings…"
         try {
-            withContext(Dispatchers.IO) { recovery.restore(chat) }
+            withContext(Dispatchers.IO) {
+                recovery.restore(chat) { stage -> withContext(Dispatchers.Main) { recoveryStage = stage } }
+            }
             recoveredChat = chat
             recoveryMessage = "Sharing recovery is up to date."
         } catch (e: CancellationException) {
@@ -94,6 +109,8 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             recoveryMessage = "Sharing requires a recovery passphrase. Set or restore it below; file encryption can remain off."
         } catch (_: Exception) {
             recoveryMessage = "Could not read your sharing backup from Telegram. Check your connection and retry. Existing links have not been replaced."
+        } finally {
+            recoveryStage = null
         }
     }
     val readyChat = recoveredChat?.takeIf { it == chat && auth == TelegramAuthState.Ready }
@@ -127,7 +144,7 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             onEdit = { copyMode = false; selected = it }, onClose = { managingLinks = false })
     }
     if (editingServer) key(readyChat) {
-        ServerDialog(store, recovery, readyChat, recoveryMessage, { retry++ }) { editingServer = false }
+        ServerDialog(store, recovery, readyChat, recoveryMessage, recoveryStage, { retry++ }) { editingServer = false }
     }
     selected?.let { id ->
         val file by remember(id) { files.observeFile(id) }.collectAsStateWithLifecycle(initialValue = null)
@@ -150,7 +167,7 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
 @Composable
 private fun ServerDialog(
     store: ShareStore, recovery: ShareRecovery, chatId: Long?, recoveryMessage: String,
-    onRetry: () -> Unit, onClose: () -> Unit
+    recoveryStage: String?, onRetry: () -> Unit, onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -176,7 +193,16 @@ private fun ServerDialog(
     var cloudflare by remember { mutableStateOf(store.cloudflare) }
     var domain by remember { mutableStateOf(store.domain) }
     var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var operation by remember { mutableStateOf<String?>(null) }
+    val serviceTransition = status == ShareServerService.STARTING || status == ShareServerService.STOPPING
+    val busy = operation != null || recoveryStage != null || serviceTransition
+    val tunnelConnecting = running && cloudflare && tunnelStatus in setOf("Connecting", "Reconnecting")
+    val progressStage = operation ?: recoveryStage ?: when {
+        serviceTransition -> status
+        testingRoute -> "Testing public HTTPS route"
+        tunnelConnecting -> if (tunnelStatus == "Reconnecting") "Reconnecting to Cloudflare" else "Connecting to Cloudflare"
+        else -> null
+    }
     var localUrl by remember { mutableStateOf<String?>(null) }
     val hostname = ShareStore.normalizeDomain(domain)
     val tokenSaved = remember(chatId, hostname, credentialRevision) {
@@ -186,7 +212,7 @@ private fun ServerDialog(
         if (!cloudflare) localUrl = withContext(Dispatchers.IO) { store.localUrl() }
     }
     fun save(start: Boolean) {
-        if (chatId == null) return
+        if (chatId == null || busy || running) return
         val normalized = domain.takeIf { it.isNotBlank() }?.let { ShareStore.normalizeDomain(it) }
         if (cloudflare && normalized == null) {
             error = "Enter an HTTPS domain or subdomain."
@@ -201,25 +227,29 @@ private fun ServerDialog(
             error = "Enter your Cloudflare connector token first."
             return
         }
-        busy = true
+        operation = "Checking sharing configuration"
         error = null
+        routeResult = null
         scope.launch {
-            val result = runCatching {
+            try {
                 withContext(Dispatchers.IO) {
-                    recovery.configure(chatId, cloudflare, normalized ?: store.domain)
+                    recovery.configure(chatId, cloudflare, normalized ?: store.domain) { stage ->
+                        withContext(Dispatchers.Main) { operation = stage }
+                    }
                     if (cloudflare && supplied.isNotEmpty()) {
+                        withContext(Dispatchers.Main) { operation = "Saving connector token securely" }
                         credentials.save(chatId, requireNotNull(normalized), supplied)
                     }
                 }
                 token = ""
                 credentialRevision++
-
-                if (start) ShareServerService.start(context)
-            }
-            busy = false
-            if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!
-            if (result.isFailure) error = "Could not save or start the sharing server."
-            else if (!start) onClose()
+                if (start) {
+                    operation = "Starting sharing server"
+                    ShareServerService.start(context)
+                } else onClose()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "Could not save or start the sharing server. Check your connection and retry." }
+            finally { operation = null }
         }
     }
 
@@ -241,10 +271,15 @@ private fun ServerDialog(
     }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = { Text("Sharing server") },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sharing server")
+                progressStage?.let { SharingProgress(it) }
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = { guideOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(enabled = !busy, onClick = { guideOpen = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Cloudflare setup guide")
                 }
                 Text(status)
@@ -256,8 +291,8 @@ private fun ServerDialog(
                     }
                     if (recoverySetup) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!restoreMode, { restoreMode = false; confirmPassphrase = "" }, label = { Text("Set up") })
-                            FilterChip(restoreMode, { restoreMode = true; confirmPassphrase = "" }, label = { Text("Restore") })
+                            FilterChip(!restoreMode, { restoreMode = false; confirmPassphrase = "" }, label = { Text("Set up") }, enabled = !busy)
+                            FilterChip(restoreMode, { restoreMode = true; confirmPassphrase = "" }, label = { Text("Restore") }, enabled = !busy)
                         }
                         Text("Protects your sharing backup. You do not need to enable file encryption.")
                         OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Recovery passphrase") },
@@ -269,7 +304,7 @@ private fun ServerDialog(
                             passphrase.length >= 8 && passphrase == confirmPassphrase, onClick = {
                             val secret = passphrase.toCharArray()
                             val restoring = restoreMode
-                            busy = true
+                            operation = if (restoring) "Finding and decrypting recovery backup" else "Checking for an existing recovery backup"
                             error = null
                             scope.launch {
                                 try {
@@ -281,11 +316,16 @@ private fun ServerDialog(
                                             // Never replace an existing recovery secret through this shortcut.
                                             when (val existing = keyBackup.backupHint()) {
                                                 is AppResult.Success -> false
-                                                is AppResult.Failure -> if (existing.error == com.drdisagree.teledrive.core.common.AppError.NotFound)
-                                                    keyBackup.createBackup(secret, null) is AppResult.Success else false
+                                                is AppResult.Failure -> if (existing.error == com.drdisagree.teledrive.core.common.AppError.NotFound) {
+                                                    withContext(Dispatchers.Main) { operation = "Encrypting and uploading recovery backup" }
+                                                    keyBackup.createBackup(secret, null) is AppResult.Success
+                                                } else false
                                             }
                                         }
-                                        if (ok) settingsRepository.update { it.copy(keyBackupCreated = true) }
+                                        if (ok) {
+                                            withContext(Dispatchers.Main) { operation = "Saving recovery confirmation" }
+                                            settingsRepository.update { it.copy(keyBackupCreated = true) }
+                                        }
                                         ok
                                     }
                                     if (success) {
@@ -300,7 +340,7 @@ private fun ServerDialog(
                                     secret.fill('\u0000')
                                     passphrase = ""
                                     confirmPassphrase = ""
-                                    busy = false
+                                    operation = null
                                 }
                             }
                         }) { Text(if (restoreMode) "Restore recovery" else "Create recovery backup") }
@@ -316,7 +356,7 @@ private fun ServerDialog(
                     OutlinedTextField(domain, { domain = it }, label = { Text("Public hostname") },
                         singleLine = true, enabled = chatId != null && !running && !busy)
                     Text("Cloudflare: $tunnelStatus")
-                    TextButton(enabled = running && hostname != null && !testingRoute, onClick = {
+                    TextButton(enabled = running && hostname != null && !testingRoute && !busy && !tunnelConnecting, onClick = {
                         val challenge = ShareServerService.healthChallenge
                         val address = hostname
                         if (challenge != null && address != null) {
@@ -347,7 +387,7 @@ private fun ServerDialog(
                                 catch (_: Exception) { routeResult = "HTTPS route test failed. Check DNS, tunnel and internet access." }
                                 finally { testingRoute = false }
                             }
-                        }
+                        } else routeResult = "The local server is not ready. Try again."
                     }) { Text(if (testingRoute) "Testing public route…" else "Test public HTTPS route") }
                     routeResult?.let { Text(it) }
                     OutlinedTextField(
@@ -415,6 +455,28 @@ private fun ServerDialog(
             }) { Text(if (running || chatId == null) "Close" else "Save settings") }
         }
     )
+}
+
+@Composable
+private fun SharingProgress(stage: String) {
+    var elapsed by remember(stage) { mutableStateOf(0L) }
+    LaunchedEffect(stage) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            elapsed = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            delay(1000)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 3.dp)
+        Column(Modifier.weight(1f)) {
+            Text(stage, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(if (elapsed < 60) "$elapsed s in this stage" else "${elapsed / 60}m ${elapsed % 60}s in this stage",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
@@ -538,7 +600,7 @@ private fun FileLinkDialog(
     if (copyMode) {
         AlertDialog(
             onDismissRequest = { if (!busy) onClose() },
-            title = { Text("Copy download link") },
+            title = { Column { Text("Copy download link"); if (busy || !loaded && chatId != null) SharingProgress(if (busy) "Preparing download link" else "Loading sharing details") } },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(file.name)
@@ -565,7 +627,6 @@ private fun FileLinkDialog(
                     if (status != ShareServerService.RUNNING) Text("Start the sharing server to make the link reachable.")
                     Text("New links expire after 24 hours. Existing active links retain their expiry.")
                     feedback?.let { Text(it) }
-                    if (busy) Text("Preparing download link…")
                 }
             },
             confirmButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } },
@@ -580,6 +641,7 @@ private fun FileLinkDialog(
             Column {
                 GlacierLogo(Modifier.size(64.dp), animationKey = copyAnimation)
                 Text("Share link")
+                if (busy || !loaded && chatId != null) SharingProgress(if (busy) "Updating encrypted sharing records" else "Loading sharing details")
             }
         },
         text = {

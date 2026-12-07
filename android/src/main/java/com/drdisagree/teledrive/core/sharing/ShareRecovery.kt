@@ -34,19 +34,26 @@ internal class ShareRecovery(
     private val codec = ShareRecoveryCodec(crypto)
     private val mutex = Mutex()
 
-    suspend fun restore(chatId: Long) = mutex.withLock {
-        val state = load(chatId)
+    suspend fun restore(chatId: Long, progress: suspend (String) -> Unit = {}) = mutex.withLock {
+        val state = load(chatId, progress)
+        progress("Applying recovered sharing settings")
         apply(chatId, state)
     }
 
-    suspend fun configure(chatId: Long, cloudflare: Boolean, domain: String) = mutex.withLock {
-        val state = load(chatId)
+    suspend fun configure(chatId: Long, cloudflare: Boolean, domain: String,
+        progress: suspend (String) -> Unit = {}) = mutex.withLock {
+        val state = load(chatId, progress)
         val normalized = if (domain.isBlank()) "" else requireNotNull(ShareStore.normalizeDomain(domain))
         require(!cloudflare || normalized.isNotBlank())
         val delta = ShareRecoveryManifest(chatId = chatId,
             settings = ShareRecoverySettings(cloudflare, normalized))
-        if (state.settings == delta.settings) apply(chatId, state)
-        else commit(chatId, state, delta)
+        if (state.settings == delta.settings) {
+            progress("Applying verified sharing settings")
+            apply(chatId, state)
+        } else {
+            progress("Uploading encrypted sharing settings")
+            commit(chatId, state, delta)
+        }
     }
 
     suspend fun save(chatId: Long, file: DriveFile, expires: Long, policy: ShareAccessPolicy? = null, replaceToken: Boolean = false): ShareLink = mutex.withLock {
@@ -99,14 +106,16 @@ internal class ShareRecovery(
     private fun contentKey(): ByteArray = keys.get(CryptoKeys.CONTENT)?.copyOf()
         ?: throw ShareRecoveryNeedsPassphrase()
 
-    private suspend fun load(chatId: Long): ShareRecoveryManifest {
+    private suspend fun load(chatId: Long, progress: suspend (String) -> Unit = {}): ShareRecoveryManifest {
         checkDrive(chatId)
         val key = contentKey()
         try {
             val documents = mutableListOf<RemoteDocument>()
             var backupFound = false
             var cursor = 0L
+            var pages = 0
             do {
+                progress("Checking Telegram recovery history · page ${++pages}")
                 val page = telegram.fetchDocuments(chatId, cursor, 100)
                 for (document in page.documents) {
                     if (document.fileName == KeyBackupCodec.BACKUP_FILE_NAME ||
@@ -120,7 +129,9 @@ internal class ShareRecovery(
             } while (cursor != 0L)
             if (!backupFound) throw ShareRecoveryNeedsPassphrase()
             var state = ShareRecoveryManifest(chatId = chatId)
-            for (document in documents.distinctBy { it.messageId }.sortedBy { it.messageId }) {
+            val ordered = documents.distinctBy { it.messageId }.sortedBy { it.messageId }
+            for ((index, document) in ordered.withIndex()) {
+                progress("Restoring encrypted records · ${index + 1} / ${ordered.size}")
                 var path: String? = null
                 telegram.downloadDocument(document.remoteFileId).collect { event ->
                     if (event is TelegramDownloadEvent.Completed) path = event.localPath
@@ -137,6 +148,7 @@ internal class ShareRecovery(
             if (documents.isEmpty()) {
                 val legacy = store.legacySnapshot(chatId)
                 if (legacy.links.isNotEmpty() || legacy.settings != null) {
+                    progress("Uploading recovered legacy sharing settings")
                     publish(chatId, legacy)
                     state = legacy
                 }
