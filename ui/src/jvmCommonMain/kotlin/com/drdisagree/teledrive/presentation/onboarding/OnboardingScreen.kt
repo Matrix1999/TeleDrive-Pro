@@ -167,6 +167,7 @@ import com.drdisagree.teledrive.resources.onboarding_get_started
 import com.drdisagree.teledrive.resources.onboarding_got
 import com.drdisagree.teledrive.resources.onboarding_include_country_code_like
 import com.drdisagree.teledrive.resources.onboarding_looking_for_drives
+import com.drdisagree.teledrive.resources.onboarding_create_new_drive
 import com.drdisagree.teledrive.resources.onboarding_my_telegram_org
 import com.drdisagree.teledrive.resources.onboarding_no_country_match
 import com.drdisagree.teledrive.resources.onboarding_no_drive_yet
@@ -345,6 +346,7 @@ fun OnboardingScreen(
                                 error = state.error,
                                 onSelect = viewModel::selectChannel,
                                 onRetry = viewModel::retryDriveSetup,
+                                onCreate = viewModel::createDriveManually,
                                 onContinue = viewModel::confirmChannel
                             )
 
@@ -380,6 +382,7 @@ private fun ChannelSelectStep(
     error: UiText?,
     onSelect: (Long) -> Unit,
     onRetry: () -> Unit,
+    onCreate: () -> Unit,
     onContinue: () -> Unit
 ) {
     OnboardingPage(
@@ -459,6 +462,13 @@ private fun ChannelSelectStep(
                 onClick = onRetry,
                 enabled = !working
             )
+            if (!working) {
+                Spacer(Modifier.height(8.dp))
+                BigButton(
+                    label = stringResource(Res.string.onboarding_create_new_drive),
+                    onClick = onCreate
+                )
+            }
             return@OnboardingPage
         }
         BigButton(

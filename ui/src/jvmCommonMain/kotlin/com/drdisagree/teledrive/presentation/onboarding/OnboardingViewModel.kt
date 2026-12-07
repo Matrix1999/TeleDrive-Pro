@@ -9,6 +9,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramCredentials
 import com.drdisagree.teledrive.core.transfer.MaintenanceScheduler
 import com.drdisagree.teledrive.domain.model.Country
+import com.drdisagree.teledrive.domain.model.DriveChannel
 import com.drdisagree.teledrive.domain.repository.ChannelRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
@@ -271,28 +272,30 @@ class OnboardingViewModel(
         viewModelScope.launch { loadOrCreateDrive() }
     }
 
-    private suspend fun loadOrCreateDrive() {
-        val refreshed = channelRepository.refresh()
-        refreshed.errorOrNull()?.let { error ->
-            showDriveFailure(error)
-            return
-        }
+    fun createDriveManually() {
+        val state = _uiState.value
+        if (state.working || state.step != OnboardingStep.CHANNEL_SELECT || state.channels.isNotEmpty()) return
+        _uiState.update { it.copy(working = true, error = null) }
+        viewModelScope.launch { createDrive() }
+    }
 
-        var channels = refreshed.getOrNull().orEmpty()
-        var created = false
-        var failure: UiText? = null
-        if (channels.isEmpty()) {
-            when (val result = channelRepository.create(DEFAULT_DRIVE_LABEL)) {
-                is AppResult.Success -> created = true
-                is AppResult.Failure -> failure = result.error.toUiText()
+    private suspend fun loadOrCreateDrive() {
+        when (val result = channelRepository.refresh()) {
+            is AppResult.Failure -> showDriveFailure(result.error)
+            is AppResult.Success -> {
+                if (result.value.isEmpty()) createDrive() else showDrives(result.value)
             }
-            val afterCreate = channelRepository.refresh()
-            afterCreate.errorOrNull()?.let { error ->
-                showDriveFailure(error)
-                return
-            }
-            channels = afterCreate.getOrNull().orEmpty()
         }
+    }
+
+    private suspend fun createDrive() {
+        when (val result = channelRepository.create(DEFAULT_DRIVE_LABEL)) {
+            is AppResult.Failure -> showDriveFailure(result.error)
+            is AppResult.Success -> showDrives(listOf(result.value), created = true)
+        }
+    }
+
+    private fun showDrives(channels: List<DriveChannel>, created: Boolean = false) {
         _uiState.update {
             it.copy(
                 step = OnboardingStep.CHANNEL_SELECT,
@@ -300,7 +303,7 @@ class OnboardingViewModel(
                 channelCreated = created,
                 selectedChatId = channels.firstOrNull { channel -> channel.isActive }?.chatId
                     ?: channels.firstOrNull()?.chatId,
-                error = failure.takeIf { channels.isEmpty() },
+                error = null,
                 working = false
             )
         }
