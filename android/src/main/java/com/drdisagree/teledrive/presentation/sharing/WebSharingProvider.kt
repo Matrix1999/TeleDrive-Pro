@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -45,6 +46,11 @@ import com.drdisagree.teledrive.core.crypto.CredentialCipher
 import com.drdisagree.teledrive.core.sharing.TunnelCredentials
 import com.drdisagree.teledrive.core.sharing.TunnelConsole
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import android.widget.Toast
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
@@ -78,6 +84,9 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     val settings = koinInject<SettingsRepository>()
     val keys = koinInject<WrappedKeyRepository>()
     val crypto = koinInject<StreamCrypto>()
+    val cipher = koinInject<CredentialCipher>()
+    val credentials = remember(context, cipher) { TunnelCredentials(context.applicationContext, cipher) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val recovery = remember(store, telegram, settings, keys, crypto) {
         ShareRecovery(context.applicationContext, store, telegram, settings, keys, crypto)
     }
@@ -95,25 +104,74 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             recoveryMessage = "Sign in and select a Telegram drive first."
             return@LaunchedEffect
         }
-        recoveryStage = "Checking sharing recovery"
-        recoveryMessage = "Restoring encrypted sharing settings…"
-        try {
-            withContext(Dispatchers.IO) {
-                recovery.restore(chat) { stage -> withContext(Dispatchers.Main) { recoveryStage = stage } }
+        var backoff = 2_000L
+        while (!ProfileRuntime.switching) {
+            recoveryStage = "Checking sharing recovery"
+            recoveryMessage = "Restoring encrypted sharing settings…"
+            try {
+                withContext(Dispatchers.IO) {
+                    recovery.restore(chat) { stage -> withContext(Dispatchers.Main) { recoveryStage = stage } }
+                }
+                recoveredChat = chat
+                recoveryMessage = "Sharing recovery is up to date."
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ShareRecoveryNeedsPassphrase) {
+                recoveryMessage = "Sharing requires a recovery passphrase. Set or restore it below; file encryption can remain off."
+                break
+            } catch (_: Exception) {
+                recoveryMessage = "Could not read your sharing backup from Telegram. Existing links have not been replaced."
+                val domain = store.domain
+                if (store.activeChat != chat || !store.cloudflare ||
+                    ShareStore.normalizeDomain(domain) != domain || !credentials.has(chat, domain) ||
+                    !store.automaticSharing(chat, domain)) break
+                recoveryMessage += " Retrying automatically when the app is open."
+            } finally {
+                recoveryStage = null
             }
-            recoveredChat = chat
-            recoveryMessage = "Sharing recovery is up to date."
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ShareRecoveryNeedsPassphrase) {
-            recoveryMessage = "Sharing requires a recovery passphrase. Set or restore it below; file encryption can remain off."
-        } catch (_: Exception) {
-            recoveryMessage = "Could not read your sharing backup from Telegram. Check your connection and retry. Existing links have not been replaced."
-        } finally {
-            recoveryStage = null
+            delay(backoff)
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            backoff = (backoff * 2).coerceAtMost(30_000L)
         }
     }
     val readyChat = recoveredChat?.takeIf { it == chat && auth == TelegramAuthState.Ready }
+    // Do not launch a foreground service from an invisible activity or from a stale
+    // account. Manual Stop persists across activity recreation; a copy request resumes it.
+    LaunchedEffect(readyChat, lifecycle, credentials) {
+        val drive = readyChat ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var retryDelay = 1_000L
+            while (!ProfileRuntime.switching) {
+                val domain = store.domain
+                if (store.activeChat != drive || !store.cloudflare ||
+                    ShareStore.normalizeDomain(domain) != domain ||
+                    !store.automaticSharing(drive, domain) ||
+                    store.pendingRevocations(drive).isNotEmpty() ||
+                    !credentials.has(drive, domain)) {
+                    delay(2_000)
+                    continue
+                }
+                when (ShareServerService.status.value) {
+                    ShareServerService.RUNNING -> retryDelay = 1_000L
+                    ShareServerService.STARTING, ShareServerService.STOPPING -> Unit
+                    ShareServerService.STOPPED -> {
+                        // Re-check persisted intent after the delay so a manual Stop cannot
+                        // race this automatic launch.
+                        delay(retryDelay)
+                        if (store.activeChat == drive && store.cloudflare && store.domain == domain &&
+                            store.automaticSharing(drive, domain) && store.pendingRevocations(drive).isEmpty() &&
+                            credentials.has(drive, domain) && ShareServerService.status.value == ShareServerService.STOPPED) {
+                            runCatching { ShareServerService.start(context, drive, enableAutomatic = false) }
+                            retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+                        }
+                    }
+                    else -> Unit // Configuration failures require explicit retry, not a restart loop.
+                }
+                delay(2_000)
+            }
+        }
+    }
     var editingServer by remember { mutableStateOf(false) }
     var managingLinks by remember { mutableStateOf(false) }
     var checkingHealth by remember { mutableStateOf(false) }
@@ -213,6 +271,10 @@ private fun ServerDialog(
     }
     fun save(start: Boolean) {
         if (chatId == null || busy || running) return
+        if (store.pendingRevocations(chatId).isNotEmpty()) {
+            error = "Sharing is paused for safety. Retry the failed revocation in Shared links first."
+            return
+        }
         val normalized = domain.takeIf { it.isNotBlank() }?.let { ShareStore.normalizeDomain(it) }
         if (cloudflare && normalized == null) {
             error = "Enter an HTTPS domain or subdomain."
@@ -233,8 +295,11 @@ private fun ServerDialog(
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    recovery.configure(chatId, cloudflare, normalized ?: store.domain) { stage ->
-                        withContext(Dispatchers.Main) { operation = stage }
+                    val target = normalized ?: store.domain
+                    if (store.activeChat != chatId || store.cloudflare != cloudflare || store.domain != target) {
+                        recovery.configure(chatId, cloudflare, target) { stage ->
+                            withContext(Dispatchers.Main) { operation = stage }
+                        }
                     }
                     if (cloudflare && supplied.isNotEmpty()) {
                         withContext(Dispatchers.Main) { operation = "Saving connector token securely" }
@@ -245,7 +310,7 @@ private fun ServerDialog(
                 credentialRevision++
                 if (start) {
                     operation = "Starting sharing server"
-                    ShareServerService.start(context)
+                    ShareServerService.start(context, chatId)
                 } else onClose()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { error = "Could not save or start the sharing server. Check your connection and retry." }
@@ -396,12 +461,20 @@ private fun ServerDialog(
                         }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         enabled = chatId != null && !running && !busy
                     )
-                    Text(if (tokenSaved) "Token saved securely on this phone." else
-                        "Paste the token from your existing Cloudflare Tunnel. It is not backed up.")
+                    Text(if (tokenSaved) "Token saved securely on this phone. TeleDrive reconnects automatically when you open the app or copy a public link." else
+                        "Paste the token from your existing Cloudflare Tunnel once. It is not backed up.")
+                    if (chatId != null && store.pendingRevocations(chatId).isNotEmpty())
+                        Text("Sharing paused for safety. Retry failed revocations in Shared links.", color = MaterialTheme.colorScheme.error)
+                    if (tokenSaved && chatId != null && hostname != null && !running &&
+                        !store.automaticSharing(chatId, hostname))
+                        Text("Sharing is paused. Copy a public link or tap Connect tunnel to resume.")
                     if (tokenSaved && chatId != null && hostname != null) {
                         TextButton(enabled = !running && !busy, onClick = {
                             scope.launch {
-                                withContext(Dispatchers.IO) { credentials.forget(chatId, hostname) }
+                                withContext(Dispatchers.IO) {
+                                    store.setAutomaticSharing(chatId, hostname, false)
+                                    credentials.forget(chatId, hostname)
+                                }
                                 token = ""
                                 credentialRevision++
                             }
@@ -489,6 +562,10 @@ private fun FileLinkDialog(
     val scope = rememberCoroutineScope()
     val status by ShareServerService.status.collectAsStateWithLifecycle()
     val tunnelStatus by TunnelConsole.status.collectAsStateWithLifecycle()
+    val cipher = koinInject<CredentialCipher>()
+    val credentials = remember(context, cipher) { TunnelCredentials(context.applicationContext, cipher) }
+    var autoAttempted by remember(file.id, chatId, copyMode) { mutableStateOf(false) }
+    var copyStage by remember(file.id) { mutableStateOf("Preparing download link") }
     var domainUrl by remember(file.id) { mutableStateOf<String?>(null) }
     var lanUrl by remember(file.id) { mutableStateOf<String?>(null) }
     var isCloudflare by remember(file.id) { mutableStateOf(false) }
@@ -510,7 +587,7 @@ private fun FileLinkDialog(
     val customExpiry = parseShareExpiry(expiryDate)
     val expiryValid = permanent || if (customDate) customExpiry != null else hoursValue != null
     val url = link?.takeIf { it.matches(file) }?.let { existing -> base?.let { "$it/s/${existing.token}" } }
-    LaunchedEffect(file.id, status, chatId) {
+    LaunchedEffect(file.id, chatId) {
         if (chatId == null) {
             link = null
             base = null
@@ -537,7 +614,9 @@ private fun FileLinkDialog(
 
     fun change(revoke: Boolean) {
         if (chatId == null) return
+        if (busy) return
         busy = true
+        val revokeTokens = if (revoke) store.list(chatId).filter { it.fileId == file.id && !it.revoked }.map { it.token }.toSet() else emptySet()
         val secret = password.toCharArray()
         scope.launch {
             try {
@@ -560,7 +639,7 @@ private fun FileLinkDialog(
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 feedback = "Cloud recovery update failed. Retry online."
-                if (revoke) ShareServerService.stop(context)
+                if (revoke) ShareServerService.stopForRevocation(context, chatId, revokeTokens)
             } finally {
                 secret.fill('\u0000')
                 password = ""
@@ -569,12 +648,20 @@ private fun FileLinkDialog(
         }
     }
 
-    fun copyDirect(address: String) {
+    fun copyDirect(address: String, preview: Boolean = false, closeAfterCopy: Boolean = false) {
         val drive = chatId ?: return
         if (!eligible || !loaded || busy) return
         busy = true
+        feedback = null
+        copyStage = "Preparing download link"
         scope.launch {
             try {
+                val public = isCloudflare && address == domainUrl
+                if (public) {
+                    copyStage = "Starting Cloudflare automatically"
+                    ShareServerService.ensureCloudflare(context, drive, address, credentials)
+                }
+                copyStage = "Preparing download link"
                 val current = withContext(Dispatchers.IO) {
                     val existing = store.forFile(file.id)?.takeIf {
                         it.matches(file) && (it.expires == 0L || it.expires > System.currentTimeMillis())
@@ -582,25 +669,53 @@ private fun FileLinkDialog(
                     existing ?: recovery.save(drive, file, System.currentTimeMillis() + 86_400_000L)
                 }
                 link = current
-                val download = "$address/s/${current.token}"
+                if (public) {
+                    copyStage = "Connecting to Cloudflare"
+                    val connected = ShareServerService.awaitCloudflare(address)
+                    check(connected || ShareServerService.isCloudflareConnecting(address)) { "Sharing server could not start." }
+                    feedback = if (connected) "Public link copied." else "Link copied. Cloudflare is still reconnecting."
+                } else feedback = "Local link copied."
+                check(store.activeChat == drive && !ProfileRuntime.switching &&
+                    store.active(current.token) == current)
+                val download = "$address/s/${current.token}" + if (preview) "/preview" else ""
                 context.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("TeleDrive download link", download))
-                feedback = "Direct download link copied."
                 copyAnimation++
+                if (closeAfterCopy) {
+                    Toast.makeText(context, feedback, Toast.LENGTH_SHORT).show()
+                    onClose()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                feedback = "Could not create the link. Check drive recovery and network, then retry."
+                feedback = when {
+                    store.pendingRevocations(drive).isNotEmpty() -> "Sharing paused for safety. Retry the failed revocation in Shared links."
+                    isCloudflare && !credentials.has(drive, address) -> "Set up the Cloudflare connector token once in Sharing server."
+                    else -> "Could not prepare the public link. Check your connection and retry."
+                }
             } finally {
                 busy = false
             }
         }
     }
 
+    // With one-time Cloudflare setup, the existing file-menu action is genuinely
+    // one tap. Leave the dialog open only when configuration or a retry is needed.
+    LaunchedEffect(file.id, chatId, loaded, eligible, isCloudflare, domainUrl, copyMode) {
+        val drive = chatId
+        val address = domainUrl
+        if (copyMode && !autoAttempted && loaded && eligible && isCloudflare &&
+            drive != null && address != null && credentials.has(drive, address) &&
+            store.pendingRevocations(drive).isEmpty()) {
+            autoAttempted = true
+            copyDirect(address, closeAfterCopy = true)
+        }
+    }
+
     if (copyMode) {
         AlertDialog(
             onDismissRequest = { if (!busy) onClose() },
-            title = { Column { Text("Copy download link"); if (busy || !loaded && chatId != null) SharingProgress(if (busy) "Preparing download link" else "Loading sharing details") } },
+            title = { Column { Text("Copy download link"); if (busy || !loaded && chatId != null) SharingProgress(if (busy) copyStage else "Loading sharing details") } },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(file.name)
@@ -613,7 +728,7 @@ private fun FileLinkDialog(
                         if (tunnelStatus == "Connected to Cloudflare") "Tunnel connected" else "Tunnel: $tunnelStatus")
                     FilledTonalButton(
                         enabled = loaded && eligible && !busy && isCloudflare && domainUrl != null,
-                        onClick = { domainUrl?.let(::copyDirect) },
+                        onClick = { domainUrl?.let { copyDirect(it, closeAfterCopy = true) } },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Copy Cloudflare link") }
                     Text("Local network", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
@@ -621,10 +736,11 @@ private fun FileLinkDialog(
                     Text(if (isCloudflare) "Switch to Local network in Sharing server." else "Recipients must be on the same network.")
                     FilledTonalButton(
                         enabled = loaded && eligible && !busy && !isCloudflare && lanUrl != null,
-                        onClick = { lanUrl?.let(::copyDirect) },
+                        onClick = { lanUrl?.let { copyDirect(it, closeAfterCopy = true) } },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Copy local link") }
-                    if (status != ShareServerService.RUNNING) Text("Start the sharing server to make the link reachable.")
+                    if (isCloudflare) Text("TeleDrive starts sharing automatically. Keep this phone online for downloads.")
+                    else if (status != ShareServerService.RUNNING) Text("Start the local sharing server to make the link reachable.")
                     Text("New links expire after 24 hours. Existing active links retain their expiry.")
                     feedback?.let { Text(it) }
                 }
@@ -650,7 +766,8 @@ private fun FileLinkDialog(
                 Text(recoveryMessage)
                 if (chatId == null) TextButton(onClick = onRetry) { Text("Retry recovery") }
                 else if (!eligible) Text("This file needs a completed Telegram upload before it can be shared.")
-                if (status != ShareServerService.RUNNING) Text("Start the server in Settings → Sharing server to make links reachable.")
+                if (isCloudflare) Text("Copying a public link automatically starts sharing. Keep this phone online.")
+                else if (status != ShareServerService.RUNNING) Text("Start the local server in Sharing server to make links reachable.")
                 if (base == null && loaded) Text("Set up an address in Settings → Sharing server.")
                 if (eligible) {
                     FilterChip(permanent, { permanent = !permanent }, label = { Text("Never expires") })
@@ -682,20 +799,11 @@ private fun FileLinkDialog(
                     }
                 }
                 if (url != null && link?.let { it.expires == 0L || it.expires > System.currentTimeMillis() } == true) {
-                    val downloadUrl = url
                     val addressMode = if (url.startsWith("https://")) "Cloudflare domain" else "Local network"
-                    val clipboard = context.getSystemService(ClipboardManager::class.java)
                     Text(addressMode, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
-                    Text(downloadUrl)
-                    FilledTonalButton(onClick = {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("TeleDrive download link", downloadUrl))
-                        copyAnimation++
-                        feedback = "Download link copied."
-                    }) { Text("Copy download link") }
-                    TextButton(onClick = {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("TeleDrive preview link", "$url/preview"))
-                        feedback = "Preview link copied."
-                    }) { Text("Copy preview link") }
+                    Text(url)
+                    FilledTonalButton(enabled = !busy, onClick = { base?.let { copyDirect(it) } }) { Text("Copy download link") }
+                    TextButton(enabled = !busy, onClick = { base?.let { copyDirect(it, preview = true) } }) { Text("Copy preview link") }
                 }
                 if (link != null) TextButton(enabled = eligible && !busy, onClick = { change(revoke = true) }) {
                     Text("Revoke link")

@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.drdisagree.teledrive.core.sharing.ShareLink
+import com.drdisagree.teledrive.core.sharing.TunnelCredentials
+import com.drdisagree.teledrive.core.crypto.CredentialCipher
+import org.koin.compose.koinInject
 import com.drdisagree.teledrive.core.sharing.ShareRecovery
 import com.drdisagree.teledrive.core.sharing.ShareStore
 import com.drdisagree.teledrive.core.sharing.ShareServerService
@@ -45,11 +48,14 @@ internal fun SharedLinksScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val cipher = koinInject<CredentialCipher>()
+    val credentials = remember(context, cipher) { TunnelCredentials(context.applicationContext, cipher) }
     var rows by remember { mutableStateOf(emptyList<LinkItem>()) }
     var address by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var feedback by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf<LinkItem?>(null) }
@@ -80,6 +86,37 @@ internal fun SharedLinksScreen(
         !item.available -> "Unavailable"
         store.remaining(item.link) == 0 -> "Limit reached"
         else -> "Active"
+    }
+    fun share(item: LinkItem, showQr: Boolean) {
+        val drive = chatId ?: return
+        val base = address ?: return
+        if (busy || state(item) != "Active") return
+        busy = true
+        error = null
+        feedback = null
+        scope.launch {
+            try {
+                check(store.active(item.link.token) == item.link && store.baseUrl() == base)
+                val public = store.cloudflare
+                val connected = if (public) {
+                    feedback = "Connecting to Cloudflare automatically…"
+                    ShareServerService.ensureCloudflare(context, drive, base, credentials)
+                    ShareServerService.awaitCloudflare(base)
+                } else false
+                if (public) check(connected || ShareServerService.isCloudflareConnecting(base))
+                check(store.activeChat == drive && store.active(item.link.token) == item.link)
+                val url = "$base/s/${item.link.token}"
+                if (showQr) qr = url else context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("TeleDrive share link", url))
+                feedback = if (public && !connected) "Link ready; Cloudflare is still reconnecting."
+                    else if (showQr) "QR code ready." else "Link copied."
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                error = if (store.pendingRevocations(drive).isNotEmpty()) "Retry failed revocations before sharing."
+                    else "Could not prepare link. Check connection and saved Cloudflare setup."
+                feedback = null
+            } finally { busy = false }
+        }
     }
     val visible = rows.filter { (filter == "All" || state(it) == filter) &&
         it.name.contains(query.trim(), ignoreCase = true) }
@@ -114,6 +151,7 @@ internal fun SharedLinksScreen(
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    feedback?.let { Text(it) }
                 }
                 if (visible.isEmpty()) item { Text("No matching sharing links.") }
                 items(visible, key = { it.link.token }) { item ->
@@ -129,11 +167,8 @@ internal fun SharedLinksScreen(
                             if (link.policy.passwordProtected && !store.cloudflare) Text("HTTPS sharing required.")
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (status == "Active" && url != null && (!link.policy.passwordProtected || store.cloudflare)) {
-                                    TextButton(onClick = {
-                                        context.getSystemService(ClipboardManager::class.java)
-                                            .setPrimaryClip(ClipData.newPlainText("TeleDrive share link", url))
-                                    }) { Text("Copy") }
-                                    TextButton(onClick = { qr = url }) { Text("QR") }
+                                    TextButton(enabled = !busy, onClick = { share(item, false) }) { Text("Copy") }
+                                    TextButton(enabled = !busy, onClick = { share(item, true) }) { Text("QR") }
                                 }
                                 if (item.available && !link.revoked) TextButton(enabled = !busy, onClick = { onEdit(link.fileId) }) { Text("Edit") }
                                 if (!link.revoked) TextButton(enabled = !busy, onClick = { confirm = item }) { Text("Revoke") }
@@ -153,7 +188,7 @@ internal fun SharedLinksScreen(
                         scope.launch {
                             try { withContext(Dispatchers.IO) { recovery.revokeToken(chatId, item.link.token) }; revision++; error = null }
                             catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { ShareServerService.stop(context); error = "Revocation failed. Server stopped for safety. Retry online." }
+                            catch (_: Exception) { ShareServerService.stopForRevocation(context, chatId, setOf(item.link.token)); error = "Revocation failed. Server stopped for safety. Retry online." }
                             finally { busy = false }
                         }
                     }

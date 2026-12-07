@@ -87,10 +87,10 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
         applicationScope.cancel()
         mediaStoreWatcher.stop()
         mediaTriggerScheduler.cancel()
-        ShareServerService.stop(this@TeleDriveApplication)
+        ShareServerService.stop(this@TeleDriveApplication, rememberPause = false)
         stopService(Intent(this@TeleDriveApplication, StreamingService::class.java))
         streamServer.stopAll()
-        withTimeoutOrNull(5_000) { ShareServerService.status.first { it != ShareServerService.RUNNING } }
+        withTimeoutOrNull(5_000) { ShareServerService.status.first { it != ShareServerService.RUNNING && it != ShareServerService.STARTING && it != ShareServerService.STOPPING } }
         withContext(Dispatchers.IO) {
             // Cancelling WorkManager preserves Room queue records; startup requeues interrupted rows.
             runCatching { WorkManager.getInstance(this@TeleDriveApplication).cancelAllWork().result.get(8, TimeUnit.SECONDS) }

@@ -17,6 +17,24 @@ internal class ShareStore(context: Context) {
     val domain: String get() = preferences.getString("domain:$activeChat", "").orEmpty()
     val cloudflare: Boolean get() = preferences.getBoolean("cloudflare:$activeChat", false)
 
+    // Device-only intent; existing configured Cloudflare drives opt in on upgrade.
+    fun automaticSharing(chatId: Long, domain: String): Boolean =
+        preferences.getBoolean("auto_share:$chatId:$domain", true)
+
+    fun setAutomaticSharing(chatId: Long, domain: String, enabled: Boolean) {
+        require(chatId != 0L && normalizeDomain(domain) == domain)
+        check(preferences.edit().putBoolean("auto_share:$chatId:$domain", enabled).commit())
+    }
+
+    fun pendingRevocations(chatId: Long): Set<String> =
+        preferences.getStringSet("share_safety:$chatId", emptySet()).orEmpty().toSet()
+
+    @Synchronized
+    fun blockRevocations(chatId: Long, tokens: Set<String>) {
+        require(chatId != 0L && tokens.isNotEmpty())
+        check(preferences.edit().putStringSet("share_safety:$chatId", pendingRevocations(chatId) + tokens).commit())
+    }
+
     fun baseUrl(): String? = if (cloudflare) domain.ifBlank { null } else localUrl()
 
     fun localUrl(): String? = runCatching {
@@ -41,7 +59,7 @@ internal class ShareStore(context: Context) {
     }
 
     fun active(token: String): ShareLink? =
-        find(token)?.takeIf { it.chatId == activeChat && !it.revoked && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
+        find(token)?.takeIf { it.chatId == activeChat && !it.revoked && it.token !in pendingRevocations(it.chatId) && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
 
     fun list(chatId: Long): List<ShareLink> = preferences.all.keys
         .filter { it.startsWith("link:") }.mapNotNull { find(it.removePrefix("link:")) }
@@ -101,6 +119,10 @@ internal class ShareStore(context: Context) {
             edit.putString("link:${record.token}", value.toString())
             if (!record.revoked) edit.putString("file:${record.fileId}", record.token)
         }
+        // A failed revoke keeps the server disabled until the actual token tombstones
+        // are recovered. Merely reopening the app must never resurrect those links.
+        val unresolved = pendingRevocations(chatId) - state.links.filter { it.revoked }.map { it.token }.toSet()
+        edit.putStringSet("share_safety:$chatId", unresolved)
         val config = state.settings ?: ShareRecoverySettings(false, "")
         check(edit.putLong("active_chat", chatId)
             .putBoolean("cloudflare:$chatId", config.cloudflare)
