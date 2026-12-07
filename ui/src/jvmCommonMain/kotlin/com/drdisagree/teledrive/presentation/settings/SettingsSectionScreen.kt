@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.domain.model.AppLanguage
-import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.domain.model.LayoutDensity
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
@@ -112,7 +111,6 @@ import com.drdisagree.teledrive.resources.settings_delete_after_upload_summary
 import com.drdisagree.teledrive.resources.settings_download_location
 import com.drdisagree.teledrive.resources.settings_download_location_default
 import com.drdisagree.teledrive.resources.settings_download_location_reset
-import com.drdisagree.teledrive.resources.settings_dynamic_color
 import com.drdisagree.teledrive.resources.settings_encrypt_thumbnails
 import com.drdisagree.teledrive.resources.settings_encrypt_uploads
 import com.drdisagree.teledrive.resources.settings_encryption_stays_off
@@ -176,7 +174,6 @@ import com.drdisagree.teledrive.resources.settings_state_waiting_network
 import com.drdisagree.teledrive.resources.settings_stream_downloading
 import com.drdisagree.teledrive.resources.settings_switch_drives_create_another
 import com.drdisagree.teledrive.resources.settings_telegram_account
-import com.drdisagree.teledrive.resources.settings_theme
 import com.drdisagree.teledrive.resources.settings_tighter_list_rows_without
 import com.drdisagree.teledrive.resources.settings_transfers_wi_fi_only
 import com.drdisagree.teledrive.resources.settings_transfers_wi_fi_only_summary
@@ -185,13 +182,8 @@ import com.drdisagree.teledrive.resources.settings_unlock_files_encrypted_earlie
 import com.drdisagree.teledrive.resources.settings_uploads_new_files_soon
 import com.drdisagree.teledrive.resources.settings_uploads_photos_videos_soon
 import com.drdisagree.teledrive.resources.settings_uploads_stay_unencrypted_set
-import com.drdisagree.teledrive.resources.settings_use_wallpaper_colors_available
 import com.drdisagree.teledrive.resources.settings_wi_fi_only
 import com.drdisagree.teledrive.resources.settings_wi_fi_only_summary
-import com.drdisagree.teledrive.resources.theme_dark
-import com.drdisagree.teledrive.resources.theme_labels
-import com.drdisagree.teledrive.resources.theme_light
-import com.drdisagree.teledrive.resources.theme_system
 import com.drdisagree.teledrive.resources.trash_clear_labels
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringArrayResource
@@ -985,22 +977,7 @@ private fun KeyBackupWarning(onSetPassphrase: () -> Unit) {
 @Composable
 private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
-    val capabilities = LocalPlatformCapabilities.current
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
-
-    if (showThemeDialog) {
-        ChoiceDialog(
-            title = stringResource(Res.string.settings_theme),
-            options = AppTheme.entries.zip(stringArrayResource(Res.array.theme_labels)),
-            selected = prefs.theme,
-            onSelect = { choice ->
-                showThemeDialog = false
-                viewModel.update { it.copy(theme = choice) }
-            },
-            onDismiss = { showThemeDialog = false }
-        )
-    }
 
     if (showLanguageDialog) {
         ChoiceDialog(
@@ -1018,17 +995,6 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
     SettingsGroup {
         add {
             SettingsClickRow(
-                title = stringResource(Res.string.settings_theme),
-                subtitle = when (prefs.theme) {
-                    AppTheme.LIGHT -> stringResource(Res.string.theme_light)
-                    AppTheme.DARK -> stringResource(Res.string.theme_dark)
-                    AppTheme.SYSTEM -> stringResource(Res.string.theme_system)
-                },
-                onClick = { showThemeDialog = true }
-            )
-        }
-        add {
-            SettingsClickRow(
                 title = stringResource(Res.string.settings_language),
                 subtitle = when (prefs.language) {
                     AppLanguage.SYSTEM -> stringResource(Res.string.language_system)
@@ -1041,14 +1007,6 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     AppLanguage.ITALIAN -> stringResource(Res.string.language_italian)
                 },
                 onClick = { showLanguageDialog = true }
-            )
-        }
-        add(visible = capabilities.supportsDynamicColor) {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.settings_dynamic_color),
-                subtitle = stringResource(Res.string.settings_use_wallpaper_colors_available),
-                checked = prefs.dynamicColor,
-                onChange = { value -> viewModel.update { it.copy(dynamicColor = value) } }
             )
         }
         add {

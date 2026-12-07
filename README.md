@@ -4,7 +4,7 @@
 
 <img src="android/src/main/res/mipmap-xxxhdpi/ic_launcher.webp" width="120" alt="TeleDrive icon">
 
-# TeleDrive
+# TeleDrive Pro
 
 Back up and browse your files using a private Telegram channel as storage.
 
@@ -14,11 +14,10 @@ Back up and browse your files using a private Telegram channel as storage.
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-111111?style=for-the-badge&logo=apple&logoColor=white)](#requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Compose](https://img.shields.io/badge/Compose%20Multiplatform-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://www.jetbrains.com/compose-multiplatform/)
-[![Release](https://img.shields.io/github/v/release/Mahmud0808/TeleDrive?style=for-the-badge&logo=github&logoColor=white&color=1F883D)](https://github.com/Mahmud0808/TeleDrive/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Mahmud0808/TeleDrive/total?style=for-the-badge&logo=github&logoColor=white&color=D97706)](https://github.com/Mahmud0808/TeleDrive/releases)
+[![Release](https://img.shields.io/github/v/release/Matrix1999/TeleDrive-Pro?style=for-the-badge&logo=github&logoColor=white&color=1F883D)](https://github.com/Matrix1999/TeleDrive-Pro/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Matrix1999/TeleDrive-Pro/total?style=for-the-badge&logo=github&logoColor=white&color=D97706)](https://github.com/Matrix1999/TeleDrive-Pro/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-6750A4?style=for-the-badge&logo=apache&logoColor=white)](LICENSE)
 <br><br>
-<a href="https://www.buymeacoffee.com/DrDisagree"><img src="https://raw.githubusercontent.com/Mahmud0808/ColorBlendr/master/.github/resources/bmc-button.png" width="30%" alt="Buy me a coffee" /></a>
 </div>
 
 ---
@@ -37,7 +36,7 @@ Back up and browse your files using a private Telegram channel as storage.
 ## About
 
 TeleDrive stores your files in a private Telegram channel on your own account.
-There is no TeleDrive server and no account to create with us. The app keeps a
+There is no central TeleDrive account. Android can run a sharing server on your device when you choose to share files. The app keeps a
 local index so browsing and search stay fast and work offline.
 
 One Compose Multiplatform codebase ships the Android app and the Windows, Linux
@@ -45,6 +44,12 @@ x86_64 and macOS desktop apps. They share the storage engine, encryption,
 transfers and the entire UI layer, and all of them browse the same drive.
 
 ## Features
+
+- **Glacier Light**: icy surfaces, cobalt controls, and a short animated paper-plane logo on Android and desktop
+- **Android browser sharing**: share backed-up files by LAN or a configured Cloudflare domain, with previews, downloads, expiry controls, and revocation
+- **Android contacts backup**: export contacts to a vCard file and upload it to the selected private drive on demand
+- **Custom backup folders**: browse for additional folders during Android setup or in Backup settings. TeleDrive scans selected folders recursively
+- **Drive setup**: reuse an existing Telegram drive, create one automatically when none is found, or choose **Create a new drive** after a failed lookup
 
 - **Automatic backup**: chosen folders upload on their own, with schedules and exclusion patterns, plus Wi-Fi and charging rules on Android
 - **No file size limit**: a 20 GB video is one file in the app, whatever Telegram caps a message at
@@ -118,6 +123,8 @@ file in your default application.
 
 ### Android
 
+For the latest ARM64 debug APK, open the newest successful run under [GitHub Actions](https://github.com/Matrix1999/TeleDrive-Pro/actions/workflows/build.yml) and download the **TeleDrive-android-arm64** artifact. Extract the ZIP to install the APK.
+
 Grab an APK from the [releases page](../../releases). Builds are split per CPU
 architecture, so pick the one that matches your device:
 
@@ -155,8 +162,8 @@ pooled with anyone else's, and a rate limit on someone else cannot affect you.
 ## Getting started
 
 ```bash
-git clone https://github.com/Mahmud0808/TeleDrive.git
-cd TeleDrive
+git clone https://github.com/Matrix1999/TeleDrive-Pro.git
+cd TeleDrive-Pro
 ./gradlew :android:installDebug  # Android
 ./gradlew :desktop:run           # Windows, Linux and macOS desktop
 ```
@@ -315,6 +322,10 @@ set a hint when you create it and keep the passphrase out of the hint.
 Issues and pull requests are welcome. Keep the dependency rule intact, match the
 surrounding code style, and add tests for changes in the domain or crypto
 packages of `shared/`.
+
+## Credits
+
+TeleDrive Pro is maintained by [Matrix1999](https://github.com/Matrix1999). The project builds on the original [TeleDrive](https://github.com/Mahmud0808/TeleDrive).
 
 ## License
 

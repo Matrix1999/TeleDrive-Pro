@@ -128,10 +128,10 @@ internal class ShareHttpServer(
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>$safeName · TeleDrive</title>
             <style>
-            body{font:1rem system-ui;background:#09131d;color:#e2edf7;margin:0;padding:24px}
-            main{max-width:720px;margin:7vh auto;background:#122435;padding:24px;border-radius:24px;overflow-wrap:anywhere}
+            body{font:1rem system-ui;background:#eff5ff;color:#101d36;margin:0;padding:24px}
+            main{max-width:720px;margin:7vh auto;background:#f8fbff;padding:24px;border-radius:24px;overflow-wrap:anywhere}
             img,video,audio,iframe{display:block;max-width:100%;margin:24px auto}
-            iframe{width:100%;height:65vh;border:0}a{display:inline-block;background:#94d7ff;color:#09223a;padding:12px 22px;border-radius:24px;font-weight:700}
+            iframe{width:100%;height:65vh;border:0}a{display:inline-block;background:#004ce8;color:#ffffff;padding:12px 22px;border-radius:24px;font-weight:700}
             </style><main><p>TeleDrive</p><h1>$safeName</h1>$body</main></html>""".toByteArray()
         respond(output, status, html.size.toLong(), listOf("Content-Type" to "text/html; charset=utf-8"))
         if (!head) output.write(html)

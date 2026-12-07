@@ -5,17 +5,12 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.IntentCompat
-import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,18 +34,6 @@ class MainActivity : FragmentActivity() {
     private val settingsRepository: SettingsRepository by inject()
     private val pipController: PipController by inject()
 
-
-    /**
-     * The launch theme can only name a static color, so the window is repainted with the theme's
-     * color to hide the seam.
-     */
-    private fun applyWindowBackground() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        val dark = nightMode == Configuration.UI_MODE_NIGHT_YES
-        val scheme = if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-        window.setBackgroundDrawable(scheme.background.toArgb().toDrawable())
-    }
 
     private fun observeScreenshotProtection() {
         lifecycleScope.launch {
@@ -136,10 +119,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
-        applyWindowBackground()
         observeScreenshotProtection()
         handleIntent(intent)
         setContent {

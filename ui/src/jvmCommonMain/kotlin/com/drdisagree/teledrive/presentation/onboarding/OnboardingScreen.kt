@@ -87,7 +87,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -129,7 +128,7 @@ import com.drdisagree.teledrive.resources.settings_folder_unreadable
 import com.drdisagree.teledrive.resources.app_name
 import com.drdisagree.teledrive.resources.backup
 import com.drdisagree.teledrive.resources.common_try_again
-import com.drdisagree.teledrive.resources.ic_launcher_monochrome
+import com.drdisagree.teledrive.presentation.theme.GlacierLogo
 import com.drdisagree.teledrive.resources.onboarding_action_continue
 import com.drdisagree.teledrive.resources.onboarding_allow_all_files
 import com.drdisagree.teledrive.resources.onboarding_allow_media
@@ -219,7 +218,6 @@ import com.drdisagree.teledrive.resources.onboarding_toggle_wifi_only
 import com.drdisagree.teledrive.resources.onboarding_two_step_verification
 import com.drdisagree.teledrive.resources.onboarding_verify
 import com.drdisagree.teledrive.resources.onboarding_where_i_get_these
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -521,7 +519,7 @@ private fun StepHeader(step: OnboardingStep, modifier: Modifier = Modifier) {
 @Composable
 private fun OnboardingPage(
     icon: ImageVector? = null,
-    iconPainter: Painter? = null,
+    showLogo: Boolean = false,
     title: String,
     description: String,
     content: @Composable ColumnScope.() -> Unit
@@ -531,7 +529,7 @@ private fun OnboardingPage(
             .fillMaxWidth()
             .padding(horizontal = PAGE_PADDING, vertical = PAGE_VERTICAL_PADDING)
     ) {
-        HeroShape(icon = icon, iconPainter = iconPainter)
+        if (showLogo) GlacierLogo(Modifier.size(112.dp), animationKey = 1) else HeroShape(icon)
         Spacer(Modifier.height(24.dp))
         StepTitle(title = title, description = description)
         Spacer(Modifier.height(28.dp))
@@ -541,7 +539,7 @@ private fun OnboardingPage(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun HeroShape(icon: ImageVector?, iconPainter: Painter?) {
+private fun HeroShape(icon: ImageVector?) {
     Box(
         modifier = Modifier
             .size(96.dp)
@@ -552,15 +550,8 @@ private fun HeroShape(icon: ImageVector?, iconPainter: Painter?) {
             ),
         contentAlignment = Alignment.Center
     ) {
-        when {
-            iconPainter != null -> Icon(
-                painter = iconPainter,
-                contentDescription = null,
-                modifier = Modifier.size(128.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-
-            icon != null -> Icon(
+        if (icon != null) {
+            Icon(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(44.dp),
@@ -595,7 +586,7 @@ private fun StepTitle(title: String, description: String) {
 @Composable
 private fun WelcomeStep(onContinue: () -> Unit) {
     OnboardingPage(
-        iconPainter = painterResource(Res.drawable.ic_launcher_monochrome),
+        showLogo = true,
         title = stringResource(Res.string.app_name),
         description = stringResource(Res.string.onboarding_files_live_own_private)
     ) {

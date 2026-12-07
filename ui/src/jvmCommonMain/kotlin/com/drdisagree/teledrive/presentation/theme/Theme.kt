@@ -7,18 +7,11 @@ import androidx.compose.runtime.Composable
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun TeleDriveTheme(
-    darkTheme: Boolean = systemDarkTheme(),
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val colorScheme = platformColorScheme(darkTheme, dynamicColor)
-        ?: if (darkTheme) BlueDarkColorScheme else BlueLightColorScheme
-
-    PlatformThemeSideEffects(darkTheme)
+fun TeleDriveTheme(content: @Composable () -> Unit) {
+    PlatformThemeSideEffects(darkTheme = false)
 
     MaterialExpressiveTheme(
-        colorScheme = colorScheme,
+        colorScheme = GlacierLightColorScheme,
         motionScheme = MotionScheme.expressive(),
         typography = TeleDriveTypography,
         shapes = TeleDriveShapes,

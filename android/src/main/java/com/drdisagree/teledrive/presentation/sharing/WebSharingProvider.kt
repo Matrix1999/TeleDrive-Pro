@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.presentation.sharing
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilledTonalButton
+import com.drdisagree.teledrive.presentation.theme.GlacierLogo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -163,6 +166,7 @@ private fun FileLinkDialog(file: DriveFile, store: ShareStore, onClose: () -> Un
     var loaded by remember(file.id) { mutableStateOf(false) }
     var busy by remember(file.id) { mutableStateOf(false) }
     var feedback by remember(file.id) { mutableStateOf<String?>(null) }
+    var copyAnimation by remember(file.id) { mutableStateOf(0) }
     val eligible = file.hasRemoteCopy && file.remoteFileId != null && !file.isTrashed
     val hoursValue = hours.toLongOrNull()?.takeIf { it in 1..87600 }
     val url = link?.takeIf { it.matches(file) }?.let { existing -> base?.let { "$it/s/${existing.token}" } }
@@ -201,7 +205,12 @@ private fun FileLinkDialog(file: DriveFile, store: ShareStore, onClose: () -> Un
 
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = { Text("Share link") },
+        title = {
+            Column {
+                GlacierLogo(Modifier.size(64.dp), animationKey = copyAnimation)
+                Text("Share link")
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(file.name)
@@ -222,9 +231,10 @@ private fun FileLinkDialog(file: DriveFile, store: ShareStore, onClose: () -> Un
                 }
                 if (url != null && link?.let { it.expires == 0L || it.expires > System.currentTimeMillis() } == true) {
                     Text(url)
-                    TextButton(onClick = {
+                    FilledTonalButton(onClick = {
                         context.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("TeleDrive share link", url))
+                        copyAnimation++
                         feedback = "Link copied."
                     }) { Text("Copy link") }
                 }

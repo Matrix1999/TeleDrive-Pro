@@ -27,7 +27,6 @@ import com.drdisagree.teledrive.core.permissions.manifestPermission
 import com.drdisagree.teledrive.core.permissions.openAllFilesAccess
 import com.drdisagree.teledrive.core.permissions.openAppSettings
 import com.drdisagree.teledrive.core.permissions.openBatteryOptimization
-import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.applock.requireDeviceOwner
@@ -51,11 +50,6 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
     val activity = LocalActivity.current
 
     val prefs by settingsRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-    val darkTheme = when (prefs.theme) {
-        AppTheme.LIGHT -> false
-        AppTheme.DARK -> true
-        AppTheme.SYSTEM -> isSystemInDarkTheme()
-    }
 
     val urlOpener = remember(context) { UrlOpener { url -> openLink(context, url) } }
     val telegramLinkOpener = remember(context) { AndroidTelegramLinkOpener(context) }
@@ -234,7 +228,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
         content()
 
         activeFolderPickerCallback?.let { callback ->
-            TeleDriveTheme(darkTheme = darkTheme, dynamicColor = prefs.dynamicColor) {
+            TeleDriveTheme() {
                 FileSystemFolderPickerDialog(
                     rootPath = externalStorageRoot,
                     listSubfolders = { path ->
