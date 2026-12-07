@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.preview
 
+import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -206,6 +207,7 @@ fun PreviewScreen(
     val playScope = rememberCoroutineScope()
     val noPlayerMessage = stringResource(Res.string.preview_no_player_app)
     val streamFailedMessage = stringResource(Res.string.preview_stream_failed)
+    val webSharing = LocalWebSharingActions.current
     val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
     val dataSourceFactory = koinInject<TelegramDataSourceFactory>()
 
@@ -483,6 +485,15 @@ fun PreviewScreen(
                                                             .show()
                                                     }
                                                 }
+                                            }
+                                        )
+                                    }
+                                    if (currentFile.hasRemoteCopy && webSharing != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Share link") },
+                                            onClick = {
+                                                showOverflow = false
+                                                webSharing.openFile(currentFile.id)
                                             }
                                         )
                                     }

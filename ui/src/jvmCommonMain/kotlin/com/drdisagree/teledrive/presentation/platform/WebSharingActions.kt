@@ -1,0 +1,10 @@
+package com.drdisagree.teledrive.presentation.platform
+
+import androidx.compose.runtime.staticCompositionLocalOf
+
+data class WebSharingActions(
+    val openFile: (String) -> Unit,
+    val openSettings: () -> Unit
+)
+
+val LocalWebSharingActions = staticCompositionLocalOf<WebSharingActions?> { null }

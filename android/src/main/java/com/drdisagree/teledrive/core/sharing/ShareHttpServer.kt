@@ -1,0 +1,209 @@
+package com.drdisagree.teledrive.core.sharing
+
+import com.drdisagree.teledrive.core.media.MediaSourceFactory
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import java.io.BufferedOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+
+internal class ShareHttpServer(
+    private val store: ShareStore,
+    private val files: FileRepository,
+    private val sources: MediaSourceFactory,
+    private val listener: ServerSocket
+) : AutoCloseable {
+    private val clients = ConcurrentHashMap.newKeySet<Socket>()
+    private val workers = ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS, SynchronousQueue())
+    private val readers = Array(8) { Any() }
+
+    fun accept() {
+        while (!listener.isClosed) {
+            val client = runCatching { listener.accept() }.getOrNull() ?: return
+            clients.add(client)
+            try {
+                workers.execute {
+                    try {
+                        client.use { serve(it) }
+                    } catch (_: Exception) {
+                        // Disconnected clients and interrupted transfers close the response.
+                    } finally {
+                        clients.remove(client)
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                clients.remove(client)
+                client.close()
+            }
+        }
+    }
+
+    private fun serve(client: Socket) {
+        client.soTimeout = 5_000
+        val request = readRequest(client.getInputStream().buffered()) ?: return
+        val output = BufferedOutputStream(client.getOutputStream())
+        val match = ROUTE.matchEntire(request.path)
+        val token = match?.groupValues?.get(1)
+        val link = token?.let(store::active)
+        if (match == null || link == null) {
+            page(output, request.head, "404 Not Found", "Link unavailable",
+                "<p>This link has expired, was revoked, or is unavailable.</p>")
+            return
+        }
+        val file = runBlocking { files.getFile(link.fileId) }
+        if (file == null || !link.matches(file)) {
+            respond(output, "404 Not Found")
+            return
+        }
+        val preview = file.mimeType.lowercase().takeIf { it in PREVIEW_TYPES }
+        val action = match.groupValues[2]
+        if (action.isEmpty()) {
+            val player = when {
+                preview?.startsWith("image/") == true -> "<img src='/s/$token/view' alt=''>"
+                preview?.startsWith("audio/") == true -> "<audio controls preload='metadata' src='/s/$token/view'></audio>"
+                preview?.startsWith("video/") == true -> "<video controls preload='metadata' src='/s/$token/view'></video>"
+                preview == "application/pdf" -> "<iframe title='PDF preview' src='/s/$token/view'></iframe>"
+                else -> ""
+            }
+            page(output, request.head, "200 OK", file.name,
+                "<p>${file.sizeBytes} bytes</p>$player<p><a href='/s/$token/download'>Download</a></p>")
+            return
+        }
+        // TDLib range requests for the same message share its download state.
+        synchronized(readers[(link.messageId.hashCode() and Int.MAX_VALUE) % readers.size]) {
+            if (store.active(link.token) == null) {
+                respond(output, "404 Not Found")
+                return
+            }
+            val inline = action == "view" && preview != null
+            val encoded = URLEncoder.encode(file.name, "UTF-8").replace("+", "%20").replace("*", "%2A")
+            val disposition = if (inline) "inline" else "attachment"
+            runBlocking {
+                val source = sources.sourceFor(file)
+                if (source == null) {
+                    respond(output, "503 Service Unavailable")
+                    return@runBlocking
+                }
+                source.use {
+                    val size = it.size()
+                    val range = request.range?.let { value -> parseRange(value, size) }
+                    if (request.range != null && range == null) {
+                        respond(output, "416 Range Not Satisfiable", headers = listOf("Content-Range" to "bytes */$size"))
+                        return@runBlocking
+                    }
+                    val start = range?.first ?: 0
+                    val end = range?.last ?: size - 1
+                    val headers = buildList {
+                        add("Content-Type" to if (inline) requireNotNull(preview) else "application/octet-stream")
+                        add("Content-Disposition" to "$disposition; filename*=UTF-8''$encoded")
+                        add("Accept-Ranges" to "bytes")
+                        if (range != null) add("Content-Range" to "bytes $start-$end/$size")
+                    }
+                    respond(output, if (range == null) "200 OK" else "206 Partial Content",
+                        (end - start + 1).coerceAtLeast(0), headers)
+                    if (request.head) return@runBlocking
+                    var position = start
+                    while (position <= end && !client.isClosed && store.active(link.token) != null) {
+                        val bytes = it.read(position, minOf(256L * 1024, end - position + 1).toInt())
+                        if (bytes.isEmpty()) break
+                        output.write(bytes)
+                        position += bytes.size
+                    }
+                    output.flush()
+                }
+            }
+        }
+    }
+
+    private fun page(output: OutputStream, head: Boolean, status: String, name: String, body: String) {
+        val safeName = name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val html = """<!doctype html><html lang="en"><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>$safeName · TeleDrive</title>
+            <style>
+            body{font:1rem system-ui;background:#09131d;color:#e2edf7;margin:0;padding:24px}
+            main{max-width:720px;margin:7vh auto;background:#122435;padding:24px;border-radius:24px;overflow-wrap:anywhere}
+            img,video,audio,iframe{display:block;max-width:100%;margin:24px auto}
+            iframe{width:100%;height:65vh;border:0}a{display:inline-block;background:#94d7ff;color:#09223a;padding:12px 22px;border-radius:24px;font-weight:700}
+            </style><main><p>TeleDrive</p><h1>$safeName</h1>$body</main></html>""".toByteArray()
+        respond(output, status, html.size.toLong(), listOf("Content-Type" to "text/html; charset=utf-8"))
+        if (!head) output.write(html)
+        output.flush()
+    }
+
+    private fun respond(output: OutputStream, status: String, size: Long = 0,
+                        headers: List<Pair<String, String>> = emptyList()) {
+        val response = buildString {
+            append("HTTP/1.1 $status\r\nConnection: close\r\nContent-Length: $size\r\n")
+            append("Cache-Control: private, no-store\r\nReferrer-Policy: no-referrer\r\n")
+            append("X-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\n")
+            append("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; frame-src 'self'; frame-ancestors 'self'\r\n")
+            headers.forEach { (name, value) -> append("$name: $value\r\n") }
+            append("\r\n")
+        }
+        output.write(response.toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    private fun readRequest(input: InputStream): Request? {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        val line = readLine(input, deadline)?.split(' ') ?: return null
+        if (line.size != 3 || line[0] !in setOf("GET", "HEAD")) return null
+        var range: String? = null
+        repeat(32) {
+            val header = readLine(input, deadline) ?: return null
+            if (header.isEmpty()) return Request(line[0] == "HEAD", line[1], range)
+            if (header.substringBefore(':').equals("Range", ignoreCase = true)) {
+                range = header.substringAfter(':').trim()
+            }
+        }
+        return null
+    }
+
+    private fun readLine(input: InputStream, deadline: Long): String? {
+        val line = StringBuilder()
+        while (line.length < 4096 && System.nanoTime() < deadline) {
+            when (val byte = input.read()) {
+                -1 -> return null
+                10 -> return line.toString().removeSuffix("\r")
+                else -> line.append(byte.toChar())
+            }
+        }
+        return null
+    }
+
+    override fun close() {
+        listener.close()
+        workers.shutdownNow()
+        clients.forEach { runCatching { it.close() } }
+    }
+
+    private data class Request(val head: Boolean, val path: String, val range: String?)
+
+    companion object {
+        private val ROUTE = Regex("/s/([a-f0-9]{32})(?:/(view|download))?")
+        private val PREVIEW_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp",
+            "image/avif", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/flac",
+            "video/mp4", "video/webm", "video/ogg", "application/pdf")
+
+        internal fun parseRange(value: String, size: Long): LongRange? {
+            if (size <= 0) return null
+            val match = Regex("bytes=([0-9]*)-([0-9]*)").matchEntire(value) ?: return null
+            val (first, last) = match.destructured
+            if (first.isEmpty()) {
+                val suffix = last.toLongOrNull()?.takeIf { it > 0 } ?: return null
+                return (size - suffix).coerceAtLeast(0)..(size - 1)
+            }
+            val start = first.toLongOrNull() ?: return null
+            val end = if (last.isEmpty()) size - 1 else last.toLongOrNull() ?: return null
+            return (start..minOf(end, size - 1)).takeUnless { it.isEmpty() }
+        }
+    }
+}

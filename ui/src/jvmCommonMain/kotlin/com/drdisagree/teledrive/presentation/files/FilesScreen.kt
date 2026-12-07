@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.presentation.files
 
+import androidx.compose.material.icons.filled.Link
+import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -304,6 +306,7 @@ fun FilesScreen(
     val clickSelected by viewModel.clickSelection.collectAsStateWithLifecycle()
     val plainClick = LocalPlatformCapabilities.current.usesPointerSelection && clickSelected
 
+    val webSharing = LocalWebSharingActions.current
     val selectionActions = if (state.selectionMode) {
         val fileRevealer = LocalFileRevealer.current
         val revealPath = state.capabilities.soleLocalPath
@@ -392,6 +395,11 @@ fun FilesScreen(
         }
 
         val actions = buildList {
+            if (state.selectionCount == 1 && filesOnly && webSharing != null) {
+                add(MenuAction(label = "Share link", icon = Icons.Filled.Link) {
+                    state.selection.singleOrNull()?.let(webSharing.openFile)
+                })
+            }
             if (filesOnly) {
                 add(
                     MenuAction(

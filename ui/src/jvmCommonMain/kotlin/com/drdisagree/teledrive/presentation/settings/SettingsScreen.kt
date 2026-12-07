@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.presentation.settings
 
+import androidx.compose.material3.TextButton
+import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -82,6 +84,11 @@ fun SettingsScreen(
             SettingsGroup {
                 SettingsSectionType.entries.filterNot { it in hiddenSections }.forEach { section ->
                     add { SectionRow(section = section, onClick = { onOpenSection(section) }) }
+                }
+            }
+            LocalWebSharingActions.current?.let { sharing ->
+                TextButton(onClick = sharing.openSettings, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text("Sharing server")
                 }
             }
             Spacer(

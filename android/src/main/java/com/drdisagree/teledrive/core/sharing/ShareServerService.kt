@@ -1,0 +1,108 @@
+package com.drdisagree.teledrive.core.sharing
+
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.drdisagree.teledrive.R
+import com.drdisagree.teledrive.core.common.AppNotifications
+import com.drdisagree.teledrive.core.media.MediaSourceFactory
+import com.drdisagree.teledrive.core.telegram.TelegramAuthState
+import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.koin.android.ext.android.inject
+
+internal class ShareServerService : Service() {
+    private val files: FileRepository by inject()
+    private val sources: MediaSourceFactory by inject()
+    private val telegram: TelegramClient by inject()
+    private val notifications: AppNotifications by inject()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var server: ShareHttpServer? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        notifications.createChannels()
+        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(this, AppNotifications.CHANNEL_STREAMING)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("TeleDrive sharing server")
+            .setOngoing(true)
+            .addAction(0, "Stop server", stop)
+            .build()
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (server != null) return START_NOT_STICKY
+
+        val store = ShareStore(this)
+        val listener = ServerSocket()
+        try {
+            listener.reuseAddress = true
+            val address = if (store.cloudflare) InetSocketAddress("127.0.0.1", ShareStore.PORT)
+                else InetSocketAddress(ShareStore.PORT)
+            listener.bind(address)
+        } catch (_: Exception) {
+            listener.close()
+            state.value = "Could not start the server on port ${ShareStore.PORT}."
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val http = ShareHttpServer(store, files, sources, listener)
+        server = http
+        state.value = RUNNING
+        scope.launch(Dispatchers.IO) {
+            http.accept()
+        }
+        scope.launch {
+            telegram.authState.collect { auth ->
+                if (auth != TelegramAuthState.Ready) stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching { server?.close() }
+        scope.cancel()
+        if (state.value == RUNNING) state.value = STOPPED
+        super.onDestroy()
+    }
+
+    companion object {
+        const val RUNNING = "Running"
+        const val STOPPED = "Stopped"
+        private const val STOP = "com.drdisagree.teledrive.STOP_SHARING"
+        private const val NOTIFICATION_ID = 1078
+        private val state = MutableStateFlow(STOPPED)
+        val status = state.asStateFlow()
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, ShareServerService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, ShareServerService::class.java))
+        }
+    }
+}

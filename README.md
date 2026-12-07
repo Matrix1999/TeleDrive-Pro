@@ -209,6 +209,22 @@ the `PATH`, or pass `-Plinuxdeploy=/path/to/linuxdeploy` and
 support, since the bundled libraries set the minimum glibc; release builds use
 Ubuntu 22.04.
 
+## Share files from Android
+
+Open **Settings → Sharing server** and choose one of two address modes.
+
+- **Local network** shows the phone's LAN address. Anyone with a share link and
+  access to the same network can open it.
+- **Cloudflare domain** uses your own HTTPS hostname. Point a Cloudflare Tunnel
+  connector running on the phone to `http://127.0.0.1:8787` and enter its published
+  hostname in TeleDrive. The phone and tunnel need to be online for the links to work.
+
+Start the server, then open **Share link** from a backed-up file's preview menu
+or single-file selection in Files or Gallery. Choose an expiry in hours or
+**Never expires**, create the link, and copy it. The same menu changes the
+expiry or revokes the link. Recipients get a browser preview for supported
+media and a download button without signing in to Telegram.
+
 ## Bringing existing files in
 
 Already have files sitting in a channel, a group, or Saved Messages? Forward

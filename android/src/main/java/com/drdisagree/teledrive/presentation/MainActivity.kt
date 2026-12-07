@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation
 
+import com.drdisagree.teledrive.presentation.sharing.ProvideWebSharing
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -144,11 +145,13 @@ class MainActivity : FragmentActivity() {
         setContent {
             ProvideTvFocus {
                 ProvidePlatformActions {
-                    TeleDriveApp(
-                        pendingShare = pendingShare,
-                        notificationDestination = destination.collectAsStateWithLifecycle().value,
-                        onDestinationHandled = { destination.value = null }
-                    )
+                    ProvideWebSharing {
+                        TeleDriveApp(
+                            pendingShare = pendingShare,
+                            notificationDestination = destination.collectAsStateWithLifecycle().value,
+                            onDestinationHandled = { destination.value = null }
+                        )
+                    }
                 }
             }
         }
