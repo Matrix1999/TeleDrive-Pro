@@ -55,6 +55,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.LocalDeviceOwnerGate
 import com.drdisagree.teledrive.presentation.platform.LocalDownloadLocationConfigurable
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import com.drdisagree.teledrive.presentation.platform.LocalContactsBackup
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalStandardFolders
@@ -549,6 +550,7 @@ private fun BackupSection(
         }
     }
     Spacer(Modifier.height(16.dp))
+    LocalContactsBackup.current?.invoke()
     SettingsSectionTitle(stringResource(Res.string.settings_backup_folders_title))
 
     val backupFolders by viewModel.backupFolders.collectAsStateWithLifecycle()

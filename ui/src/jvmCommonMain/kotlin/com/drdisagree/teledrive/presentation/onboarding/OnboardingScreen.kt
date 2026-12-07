@@ -120,6 +120,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalPermissionRequester
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalSystemScreens
 import com.drdisagree.teledrive.presentation.platform.LocalTelegramLinkOpener
+import com.drdisagree.teledrive.presentation.platform.LocalContactsBackup
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
 import com.drdisagree.teledrive.resources.Res
@@ -1461,6 +1462,7 @@ private fun BackupSetupStep(
             )
         }
         Spacer(Modifier.height(16.dp))
+        LocalContactsBackup.current?.invoke()
         SectionLabel(stringResource(Res.string.onboarding_section_behavior))
         ToggleCard(
             stringResource(Res.string.onboarding_toggle_auto_backup),

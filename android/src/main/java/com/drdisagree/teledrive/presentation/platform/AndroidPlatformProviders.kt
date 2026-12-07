@@ -218,6 +218,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
         LocalUrlOpener provides urlOpener,
         LocalTelegramLinkOpener provides telegramLinkOpener,
         LocalFolderPicker provides folderPicker,
+        LocalContactsBackup provides { AndroidContactsBackup() },
         LocalFilePicker provides filePicker,
         LocalImagePicker provides imagePicker,
         LocalMultiFilePicker provides multiFilePicker,
