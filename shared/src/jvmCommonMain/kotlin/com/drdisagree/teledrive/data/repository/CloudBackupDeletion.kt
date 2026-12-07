@@ -47,7 +47,8 @@ class CloudBackupDeletion(
     private val exclusions: ExclusionDao,
     private val settings: SettingsRepository,
     private val publish: PublishScheduler,
-    private val tombstones: FolderTombstoneDao
+    private val tombstones: FolderTombstoneDao,
+    private val checkpointStore: CloudDeletionCheckpointStore? = null
 ) {
     private val lock = Mutex()
 
@@ -66,11 +67,28 @@ class CloudBackupDeletion(
         )
     }
 
-    suspend fun remove(fileIds: Set<String>, folderIds: Set<String>, all: Boolean): CloudDeletionResult {
+    suspend fun checkpoint(chat: Long): CloudDeletionCheckpoint? =
+        if (activeChannel.id() == chat) checkpointStore?.read(chat) else null
+
+    suspend fun discardCheckpoint(chat: Long) = lock.withLock {
+        check(activeChannel.id() == chat)
+        checkpointStore?.clear(chat)
+    }
+
+    suspend fun resumeCheckpoint(chat: Long): CloudDeletionResult {
+        val saved = checkpoint(chat) ?: return CloudDeletionResult(message = "No interrupted deletion.")
+        return remove(saved.pending.keys, emptySet(), false, saved)
+    }
+
+    suspend fun remove(fileIds: Set<String>, folderIds: Set<String>, all: Boolean): CloudDeletionResult =
+        remove(fileIds, folderIds, all, null)
+
+    private suspend fun remove(fileIds: Set<String>, folderIds: Set<String>, all: Boolean,
+        resume: CloudDeletionCheckpoint?): CloudDeletionResult {
         if (!lock.tryLock()) return CloudDeletionResult(message = "A Telegram deletion is already running.")
         _progress.value = CloudDeletionProgress()
         try {
-            val result = BackupScanGate.mutex.withLock { removeLocked(fileIds, folderIds, all) }
+            val result = BackupScanGate.mutex.withLock { removeLocked(fileIds, folderIds, all, resume) }
             finish(result)
             return result
         } catch (e: CancellationException) {
@@ -88,8 +106,17 @@ class CloudBackupDeletion(
         }
     }
 
-    private suspend fun removeLocked(fileIds: Set<String>, folderIds: Set<String>, all: Boolean): CloudDeletionResult {
+    private suspend fun messageIds(entity: com.drdisagree.teledrive.data.local.entity.FileEntity, chat: Long): List<Long> =
+        (listOfNotNull(entity.messageId) +
+            parts.partsOfAll(listOf(entity.id)).filter { it.chatId == chat }.mapNotNull { it.messageId } +
+            listOfNotNull(entity.iconFileId?.substringAfter(":", "")?.toLongOrNull())).distinct().sorted()
+
+    private suspend fun removeLocked(fileIds: Set<String>, folderIds: Set<String>, all: Boolean, resume: CloudDeletionCheckpoint?): CloudDeletionResult {
         val chat = activeChannel.id() ?: return CloudDeletionResult(message = "Select a Telegram drive first.")
+        if (resume != null && (resume.chatId != chat || checkpointStore?.read(chat) != resume))
+            return CloudDeletionResult(message = "Deletion checkpoint changed. Reload the checkpoint.")
+        if (resume == null && checkpointStore?.read(chat) != null)
+            return CloudDeletionResult(message = "An interrupted deletion is saved. Review it in Cloud tools before starting another.")
         // Do not race a queued, paused or running transfer against destructive changes.
         if (backups.activeSession() != null || transfers.hasUnfinishedWork()) {
             return CloudDeletionResult(message = "Finish or cancel active and paused transfers before deleting cloud backups.")
@@ -103,8 +130,11 @@ class CloudBackupDeletion(
             folders.forEach { if (it.parentId in tree && tree.add(it.id)) changed = true }
         } while (changed)
         val candidates = fileDao.cloudDeletionCandidates(chat).filter {
-            all || it.id in fileIds || it.folderId in tree || it.preTrashFolderId in tree
+            (all || it.id in fileIds || it.folderId in tree || it.preTrashFolderId in tree) &&
+                (resume == null || it.id in resume.pending)
         }
+        if (resume != null && candidates.size != resume.pending.size)
+            return CloudDeletionResult(message = "Some saved files changed or disappeared. Refresh and discard the old checkpoint before choosing a new selection.")
         _progress.value = CloudDeletionProgress(total = candidates.size)
         if (candidates.isEmpty()) return CloudDeletionResult(message = "No Telegram backups in this selection.")
 
@@ -119,6 +149,11 @@ class CloudBackupDeletion(
             exclusions.upsert(ExclusionEntity(UUID.randomUUID().toString(), chat,
                 ExclusionType.FILE_PATH, path, true, System.currentTimeMillis()))
         }
+        val identities = candidates.associate { item -> item.id to messageIds(item, chat) }
+        if (identities.values.any { it.isEmpty() } || (resume != null && identities != resume.pending))
+            return CloudDeletionResult(message = "Some saved Telegram message identities changed. No deletion was performed.")
+        var saved = resume ?: CloudDeletionCheckpoint(chat, identities, candidates.size)
+        checkpointStore?.write(saved)
         var removed = 0
         var failed = 0
         // Individual batches preserve truthful progress if the connection is interrupted.
@@ -127,11 +162,9 @@ class CloudBackupDeletion(
                 return CloudDeletionResult(removed, failed, "Drive changed. Remaining backups were not deleted.")
             }
             _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed, entity.name)
-            val fileParts = parts.partsOfAll(listOf(entity.id))
-            val messages = (listOfNotNull(entity.messageId) +
-                fileParts.filter { it.chatId == chat }.mapNotNull { it.messageId } +
-                listOfNotNull(entity.iconFileId?.substringAfter(":", "")?.toLongOrNull())).distinct()
-            if (messages.isEmpty()) {
+            val current = fileDao.byId(entity.id)
+            val messages = if (current?.chatId == chat) messageIds(current, chat) else emptyList()
+            if (messages.isEmpty() || messages != saved.pending[entity.id]) {
                 failed++
                 _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed)
                 continue
@@ -159,6 +192,8 @@ class CloudBackupDeletion(
                 fileDao.deleteByIds(listOf(entity.id))
             }
             removed++
+            saved = saved.copy(pending = saved.pending - entity.id, removed = saved.removed + 1)
+            checkpointStore?.write(saved)
             _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed)
         }
         _progress.value = CloudDeletionProgress(CloudDeletionPhase.FINALIZING, candidates.size, removed, failed)
@@ -187,6 +222,7 @@ class CloudBackupDeletion(
             folderDao.markPendingPublish()
             publish.kick()
         }
+        if (saved.pending.isEmpty()) checkpointStore?.clear(chat)
         return CloudDeletionResult(removed, failed)
     }
 }

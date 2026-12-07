@@ -114,6 +114,12 @@ fun SettingsScreen(
                         if (matches("shared links", "password expiry downloads QR revoke")) add {
                             SectionRow("Shared links", "Manage active, expired and revoked links", Icons.Filled.Link, sharing.openManager)
                         }
+                        if (matches("private vault", "encrypted secret files")) add {
+                            SectionRow("Private vault", "Separate passphrase-encrypted Telegram copies", Icons.Filled.HealthAndSafety, sharing.openVault)
+                        }
+                        if (matches("cloud tools", "batch rename duplicates tags playlists settings sync")) add {
+                            SectionRow("Cloud tools", "Batch rename, duplicates, tags, playlists and settings recovery", Icons.Filled.CloudDownload, sharing.openTools)
+                        }
                         if (matches("restore center", "download recovery category date folder")) add {
                             SectionRow("Restore center", "Plan and restore backed-up files to your phone", Icons.Filled.CloudDownload, sharing.openRestore)
                         }

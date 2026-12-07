@@ -155,6 +155,7 @@ class TransferQueueDrainer(
 
     private fun concurrencyOf(prefs: UserPreferences): Int {
         val cap = prefs.transferConcurrency.coerceIn(1, MAX_CONCURRENCY)
+        if (prefs.thermalProtection && powerMonitor.isThermallyConstrained()) return 1
         if (!prefs.adaptiveTransfers) return cap
         val runtime = Runtime.getRuntime()
         val memoryHeadroom = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())

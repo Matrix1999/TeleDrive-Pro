@@ -1088,6 +1088,22 @@ private fun AdvancedSection(
         }
         add {
             SettingsSwitchRow(
+                title = "Thermal protection",
+                subtitle = "Limit new parallel transfers to one under severe Android thermal pressure.",
+                checked = prefs.thermalProtection,
+                onChange = { enabled -> viewModel.update { it.copy(thermalProtection = enabled) } }
+            )
+        }
+        add {
+            SettingsSwitchRow(
+                title = "Retain previous upload versions",
+                subtitle = "Save a cloud copy before replacing an existing single-document upload. Uses extra Telegram storage.",
+                checked = prefs.retainFileVersions,
+                onChange = { enabled -> viewModel.update { it.copy(retainFileVersions = enabled) } }
+            )
+        }
+        add {
+            SettingsSwitchRow(
                 title = "Adaptive transfer engine",
                 subtitle = "Adjust parallel slots for metered networks, available CPU and memory. Respect Telegram rate limits.",
                 checked = prefs.adaptiveTransfers,

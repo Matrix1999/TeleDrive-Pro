@@ -27,6 +27,7 @@ class LocalStreamServer {
         Thread(task, "local-stream").apply { isDaemon = true }
     }
     private val openConnections = AtomicInteger(0)
+    private val clients = ConcurrentHashMap<Socket, ServerSocket>()
 
     @Volatile
     var lastActivityAt: Long = 0L
@@ -53,16 +54,26 @@ class LocalStreamServer {
 
     @Synchronized
     fun stopAll() {
+        val old = server
+        server = null
+        runCatching { old?.close() }
+        clients.entries.filter { it.value === old }.forEach { (client, _) ->
+            runCatching { client.close() }
+        }
         streams.values.forEach { it.close() }
         streams.clear()
         order.clear()
-        runCatching { server?.close() }
-        server = null
     }
 
     private fun accept(socket: ServerSocket) {
         while (!socket.isClosed) {
             val client = runCatching { socket.accept() }.getOrNull() ?: break
+            clients[client] = socket
+            if (socket.isClosed) {
+                clients.remove(client)
+                client.close()
+                break
+            }
             pool.execute { handle(client) }
         }
     }
@@ -80,6 +91,7 @@ class LocalStreamServer {
         } catch (e: Exception) {
             SafeLog.d(TAG, "stream connection ended: ${e::class.simpleName} ${e.message}")
         } finally {
+            clients.remove(client)
             openConnections.decrementAndGet()
             lastActivityAt = System.currentTimeMillis()
         }

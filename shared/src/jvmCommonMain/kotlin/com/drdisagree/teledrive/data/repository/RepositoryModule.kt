@@ -31,6 +31,7 @@ val repositoryModule = module {
     singleOf(::SettingsRepositoryImpl) bind SettingsRepository::class
     singleOf(::FileRepositoryImpl) bind FileRepository::class
     singleOf(::TrashRepositoryImpl) bind TrashRepository::class
+    singleOf(::CloudDeletionCheckpointStore)
     singleOf(::CloudBackupDeletion)
     singleOf(::TransferRepositoryImpl) bind TransferRepository::class
     singleOf(::BackupRepositoryImpl) bind BackupRepository::class

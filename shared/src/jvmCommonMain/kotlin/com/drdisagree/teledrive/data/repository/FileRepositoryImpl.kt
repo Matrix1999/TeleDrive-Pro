@@ -324,6 +324,41 @@ class FileRepositoryImpl(
         return AppResult.Success(Unit)
     }
 
+    override suspend fun saveCloudVersion(id: String): AppResult<Unit> {
+        val entity = fileDao.byId(id) ?: return AppResult.Failure(AppError.NotFound)
+        val chat = activeChannel.id() ?: return AppResult.Failure(AppError.NotFound)
+        if (entity.chatId != chat || entity.messageId == null || entity.trashedAt != null || entity.partCount != 0)
+            return AppResult.Failure(AppError.NotFound)
+        return try {
+            com.drdisagree.teledrive.core.transfer.savePreviousVersion(entity, chat,
+                telegramClient, fileDao, manifestCodec, folderPathResolver)
+            AppResult.Success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: TelegramException) { AppResult.Failure(AppError.TelegramError(e.code, e.message)) }
+        catch (_: Exception) { AppResult.Failure(AppError.NotFound) }
+    }
+
+    override suspend fun cloudVersionIds(): Set<String> =
+        fileDao.filesWithRemote().filter { it.chatId == activeChannel.id() &&
+            com.drdisagree.teledrive.data.remote.telegram.ExtraFields.fromText(it.manifestExtra).containsKey("versionOf")
+        }.map { it.id }.toSet()
+
+    override suspend fun renameCloudFile(id: String, newName: String): AppResult<Unit> {
+        val file = fileDao.byId(id) ?: return AppResult.Failure(AppError.NotFound)
+        if (file.chatId != activeChannel.id() || file.messageId == null || file.trashedAt != null)
+            return AppResult.Failure(AppError.NotFound)
+        val sanitized = FileNameUtils.sanitize(newName)
+        val siblingNames = fileDao.namesInFolderExcluding(file.folderId, id)
+        val unique = FileNameUtils.uniqueName(sanitized) { candidate ->
+            siblingNames.any { it.equals(candidate, ignoreCase = true) }
+        }
+        if (unique != file.name) {
+            fileDao.rename(id, unique, System.currentTimeMillis())
+            markFilesDirty(listOf(id))
+        }
+        return AppResult.Success(Unit)
+    }
+
     override suspend fun renameFolder(id: String, newName: String): AppResult<Unit> {
         val folder = folderDao.byId(id) ?: return AppResult.Failure(AppError.NotFound)
         val sanitized = FileNameUtils.sanitize(newName)

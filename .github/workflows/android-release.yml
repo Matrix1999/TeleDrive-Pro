@@ -1,0 +1,78 @@
+name: Android standalone release
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'android-v*'
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Require existing release signing credentials
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD" || {
+            echo "::error::Configure the existing release keystore and its passwords. No replacement key will be generated."
+            exit 1
+          }
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/teledrive-release.jks"
+      - name: Build native connector
+        run: bash native/build-cloudflared.sh arm64-v8a
+      - name: Build FFmpeg audio decoder
+        uses: ./.github/actions/build-ffmpeg-decoder
+      - name: Test and assemble signed APK
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/teledrive-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :android:testDebugUnitTest :android:assembleRelease -PandroidArm64Only=true -PwithFfmpegDecoder
+      - name: Verify signature and generate checksums
+        run: |
+          set -eu
+          mkdir -p release-assets
+          version=$(grep -oP '^appVersion = "\K[^"]+' gradle/libs.versions.toml)
+          echo "ANDROID_TAG=android-v$version" >> "$GITHUB_ENV"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$signer"
+          for apk in android/build/outputs/apk/release/*arm64-v8a*.apk; do
+            test -f "$apk"
+            "$signer" verify --verbose --print-certs "$apk"
+            cp "$apk" release-assets/
+          done
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TeleDrive-signed-android
+          path: release-assets/*
+          if-no-files-found: error
+      - name: Create release draft with direct APK assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.ANDROID_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: TeleDrive ${{ env.ANDROID_TAG }}
+          draft: true
+          files: release-assets/*
+          fail_on_unmatched_files: true
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/teledrive-release.jks"

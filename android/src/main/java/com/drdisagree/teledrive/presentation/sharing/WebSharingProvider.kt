@@ -101,6 +101,8 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     var managingLinks by remember { mutableStateOf(false) }
     var checkingHealth by remember { mutableStateOf(false) }
     var restoringFiles by remember { mutableStateOf(false) }
+    var cloudTools by remember { mutableStateOf(false) }
+    var vaultOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var copyMode by remember { mutableStateOf(false) }
 
@@ -110,9 +112,13 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
         copyFileLink = { copyMode = true; selected = it },
         openManager = { managingLinks = true },
         openHealth = { checkingHealth = true },
-        openRestore = { restoringFiles = true }
+        openRestore = { restoringFiles = true },
+        openTools = { cloudTools = true },
+        openVault = { vaultOpen = true }
     ), content = content)
 
+    if (vaultOpen) PrivateVaultScreen(chat, telegram, files, settings) { vaultOpen = false }
+    if (cloudTools) CloudToolsScreen(chat, files, telegram, settings) { cloudTools = false }
     if (restoringFiles) RestoreCenterScreen(chat, files) { restoringFiles = false }
     if (checkingHealth) BackupHealthScreen(chat, telegram, files) { checkingHealth = false }
     if (managingLinks && selected == null && !editingServer) key(readyChat) {
@@ -432,7 +438,6 @@ private fun FileLinkDialog(
     var expiryDate by remember(file.id) { mutableStateOf("") }
     var password by remember(file.id) { mutableStateOf("") }
     var replacePassword by remember(file.id) { mutableStateOf(false) }
-    var maxDownloads by remember(file.id) { mutableStateOf("0") }
     var replaceLink by remember(file.id) { mutableStateOf(false) }
     var loaded by remember(file.id) { mutableStateOf(false) }
     var busy by remember(file.id) { mutableStateOf(false) }
@@ -441,7 +446,6 @@ private fun FileLinkDialog(
     val eligible = chatId != null && file.chatId == chatId && file.hasRemoteCopy && file.remoteFileId != null && !file.isTrashed
     val hoursValue = hours.toLongOrNull()?.takeIf { it in 1..87600 }
     val customExpiry = parseShareExpiry(expiryDate)
-    val limit = maxDownloads.toIntOrNull()?.takeIf { it in 0..100_000 }
     val expiryValid = permanent || if (customDate) customExpiry != null else hoursValue != null
     val url = link?.takeIf { it.matches(file) }?.let { existing -> base?.let { "$it/s/${existing.token}" } }
     LaunchedEffect(file.id, status, chatId) {
@@ -461,7 +465,6 @@ private fun FileLinkDialog(
         base = if (isCloudflare) address else local
         if (!loaded) {
             permanent = saved?.expires == 0L
-            maxDownloads = (saved?.policy?.maxDownloads ?: 0).toString()
             saved?.expires?.takeIf { it > 0 }?.let {
                 expiryDate = formatShareExpiry(it)
                 customDate = true
@@ -483,8 +486,8 @@ private fun FileLinkDialog(
                     } else {
                         val expires = if (permanent) 0L else if (customDate) requireNotNull(customExpiry)
                         else System.currentTimeMillis() + requireNotNull(hoursValue) * 3_600_000L
-                        val policy = if (replacePassword) ShareAccessPolicy.create(secret, requireNotNull(limit))
-                            else (link?.policy ?: ShareAccessPolicy()).copy(maxDownloads = requireNotNull(limit))
+                        val policy = if (replacePassword) ShareAccessPolicy.create(secret, 0)
+                            else (link?.policy ?: ShareAccessPolicy()).copy(maxDownloads = 0)
                         recovery.save(chatId, file, expires, policy, replaceLink)
                     }
                 }
@@ -605,10 +608,8 @@ private fun FileLinkDialog(
                             Text("Recipients use username teledrive and this password. HTTPS only.")
                         }
                     } else Text("Password protection requires Cloudflare HTTPS.")
-                    OutlinedTextField(maxDownloads, { maxDownloads = it }, label = { Text("Download starts allowed (0 = unlimited)") },
-                        singleLine = true, isError = limit == null)
-                    if ((limit ?: 0) > 0) Text("Each full download start consumes one allowance. Streaming and resume are unavailable for limited links. On a new phone, create a replacement link.")
-                    if (link != null) FilterChip(replaceLink, { replaceLink = !replaceLink }, label = { Text("Replace link and reset allowance") })
+                    if ((link?.policy?.maxDownloads ?: 0) > 0) Text("This older link has a download limit. Saving replaces it with an unlimited link and revokes the old URL.")
+                    if (link != null) FilterChip(replaceLink, { replaceLink = !replaceLink }, label = { Text("Replace link") })
                     Text("Changing access rules replaces the URL and revokes the old link.")
                     link?.let {
                         Text(when {
@@ -641,7 +642,7 @@ private fun FileLinkDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = loaded && !busy && eligible && base != null && expiryValid && limit != null &&
+            TextButton(enabled = loaded && !busy && eligible && base != null && expiryValid &&
                 (!replacePassword || password.isEmpty() || password.length in 8..256),
                 onClick = { change(revoke = false) }) {
                 Text(if (link == null) "Create link" else "Save link settings")

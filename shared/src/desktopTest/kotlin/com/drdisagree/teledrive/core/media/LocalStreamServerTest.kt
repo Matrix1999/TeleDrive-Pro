@@ -82,10 +82,13 @@ class LocalStreamServerTest {
         server.stopAll()
 
         assertTrue(closed)
-        assertTrue(runCatching { open(url).responseCode }.isFailure)
+        // The OS may reuse an ephemeral port immediately. The old token must never
+        // return the file, even if another listener now owns that port.
+        val result = runCatching { open(url).responseCode }
+        assertTrue(result.isFailure || result.getOrNull() == 404)
     }
 
-    private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+    private fun open(url: String) = (URL(url).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection).apply {
         connectTimeout = 5_000
         readTimeout = 5_000
     }

@@ -163,6 +163,8 @@ class SettingsRepositoryImpl(
                 ?: defaults.backupNotifications,
             failureNotifications = this[PreferenceKeys.FAILURE_NOTIFICATIONS]
                 ?: defaults.failureNotifications,
+            thermalProtection = this[PreferenceKeys.THERMAL_PROTECTION] ?: defaults.thermalProtection,
+            retainFileVersions = this[PreferenceKeys.RETAIN_FILE_VERSIONS] ?: defaults.retainFileVersions,
             adaptiveTransfers = this[PreferenceKeys.ADAPTIVE_TRANSFERS] ?: defaults.adaptiveTransfers,
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
                 ?: defaults.transferConcurrency,
@@ -230,6 +232,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE] = prefs.preferredSubtitleLanguage
         this[PreferenceKeys.BACKUP_NOTIFICATIONS] = prefs.backupNotifications
         this[PreferenceKeys.FAILURE_NOTIFICATIONS] = prefs.failureNotifications
+        this[PreferenceKeys.THERMAL_PROTECTION] = prefs.thermalProtection
+        this[PreferenceKeys.RETAIN_FILE_VERSIONS] = prefs.retainFileVersions
         this[PreferenceKeys.ADAPTIVE_TRANSFERS] = prefs.adaptiveTransfers
         this[PreferenceKeys.TRANSFER_CONCURRENCY] = prefs.transferConcurrency
         this[PreferenceKeys.TRANSFER_RETRY_COUNT] = prefs.transferRetryCount

@@ -70,6 +70,8 @@ object PreferenceKeys {
     val BACKUP_NOTIFICATIONS = booleanPreferencesKey("backup_notifications")
     val FAILURE_NOTIFICATIONS = booleanPreferencesKey("failure_notifications")
 
+    val THERMAL_PROTECTION = booleanPreferencesKey("thermal_protection")
+    val RETAIN_FILE_VERSIONS = booleanPreferencesKey("retain_file_versions")
     val ADAPTIVE_TRANSFERS = booleanPreferencesKey("adaptive_transfers")
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
     val TRANSFER_RETRY_COUNT = intPreferencesKey("transfer_retry_count")

@@ -58,6 +58,8 @@ data class UserPreferences(
 
     val transferConcurrency: Int = 4,
     val adaptiveTransfers: Boolean = true,
+    val thermalProtection: Boolean = true,
+    val retainFileVersions: Boolean = false,
     val transferRetryCount: Int = 3,
     val allowMeteredTransfers: Boolean = true,
     val debugLogging: Boolean = false,

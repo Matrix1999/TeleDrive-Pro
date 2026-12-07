@@ -8,7 +8,9 @@ data class WebSharingActions(
     val copyFileLink: (String) -> Unit = openFile,
     val openManager: () -> Unit = openSettings,
     val openHealth: () -> Unit = openSettings,
-    val openRestore: () -> Unit = openSettings
+    val openRestore: () -> Unit = openSettings,
+    val openTools: () -> Unit = openSettings,
+    val openVault: () -> Unit = openSettings
 )
 
 val LocalWebSharingActions = staticCompositionLocalOf<WebSharingActions?> { null }

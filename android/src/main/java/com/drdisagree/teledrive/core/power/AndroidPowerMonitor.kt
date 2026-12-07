@@ -36,6 +36,12 @@ class AndroidPowerMonitor(private val context: Context) : PowerMonitor {
         ContextCompat.RECEIVER_NOT_EXPORTED
     ).isPluggedIn()
 
+    override fun isThermallyConstrained(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus
+                ?.let { it >= android.os.PowerManager.THERMAL_STATUS_SEVERE } == true
+        } else false
+
     private fun Intent?.isPluggedIn(): Boolean =
         (this?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
 }

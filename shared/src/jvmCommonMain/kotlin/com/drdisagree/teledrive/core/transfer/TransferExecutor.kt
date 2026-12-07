@@ -182,6 +182,11 @@ class TransferExecutor(
             ?.takeIf { transfer.type != TransferType.BACKUP }
             ?.takeIf { entity.chatId == chatId && filePartDao.countOf(entity.id) == 0 }
 
+        if (prefs.retainFileVersions && supersededMessageId != null) {
+            // Fail before upload if the old version cannot be retained.
+            savePreviousVersion(entity, chatId, telegramClient, fileDao, manifestCodec, folderPathResolver)
+        }
+
         val rawIconPath = thumbnailStore.uploadThumbnailFile(entity.id)?.absolutePath
         val iconFileId = apkIconUploader.uploadIconIfApk(entity, chatId, encrypt)
         val previewPath = if (encrypt) null else rawIconPath

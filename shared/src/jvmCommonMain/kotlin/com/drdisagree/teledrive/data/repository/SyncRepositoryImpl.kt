@@ -366,6 +366,10 @@ class SyncRepositoryImpl(
         document.fileName == RemoteFolderState.FILE_NAME ||
                 document.fileName == KeyBackupCodec.BACKUP_FILE_NAME ||
                 document.fileName == ShareRecoveryManifest.FILE_NAME ||
+                document.fileName == com.drdisagree.teledrive.core.sharing.CloudToolsManifest.FILE_NAME ||
+                document.caption.startsWith(com.drdisagree.teledrive.core.sharing.CloudToolsManifest.MARKER) ||
+                document.caption.startsWith("#teledrive-vault-v1:") ||
+                document.fileName.matches(Regex("td-vault-[0-9a-f-]{36}\\.bin")) ||
                 document.caption.startsWith(ShareRecoveryManifest.MARKER) ||
                 document.fileName == IndexSnapshotFile.FILE_NAME ||
                 document.caption.startsWith(RemoteFolderState.MARKER) ||

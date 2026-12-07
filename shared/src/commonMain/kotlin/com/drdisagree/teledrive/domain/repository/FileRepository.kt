@@ -79,6 +79,12 @@ interface FileRepository {
 
     suspend fun renameFile(id: String, newName: String): AppResult<Unit>
 
+    /** Rename the backed-up file metadata only, leaving the device's original path untouched. */
+    suspend fun renameCloudFile(id: String, newName: String): AppResult<Unit>
+
+    suspend fun saveCloudVersion(id: String): AppResult<Unit>
+    suspend fun cloudVersionIds(): Set<String>
+
     suspend fun renameFolder(id: String, newName: String): AppResult<Unit>
 
     suspend fun moveFiles(ids: List<String>, targetFolderId: String?): AppResult<Unit>
