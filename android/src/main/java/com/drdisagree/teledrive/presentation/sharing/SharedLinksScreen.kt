@@ -105,7 +105,7 @@ internal fun SharedLinksScreen(
                 } else false
                 if (public) check(connected || ShareServerService.isCloudflareConnecting(base))
                 check(store.activeChat == drive && store.active(item.link.token) == item.link)
-                val url = "$base/s/${item.link.token}"
+                val url = "$base/s/${item.link.token}" + if (!item.link.policy.allowDownload) "/preview" else ""
                 if (showQr) qr = url else context.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("TeleDrive share link", url))
                 feedback = if (public && !connected) "Link ready; Cloudflare is still reconnecting."
@@ -163,7 +163,13 @@ internal fun SharedLinksScreen(
                             Text(item.name, style = MaterialTheme.typography.titleMedium)
                             Text("$status · ${if (link.policy.passwordProtected) "Password protected" else "Bearer link"}")
                             Text(if (link.expires == 0L) "Never expires" else "Expires: ${formatShareExpiry(link.expires)}")
-                            store.remaining(link)?.let { Text("$it of ${link.policy.maxDownloads} download starts remaining") }
+                            Text(when {
+                                link.policy.requiresSession -> "View once · one browser session"
+                                !link.policy.allowDownload -> "Preview only"
+                                link.policy.maxDownloads == 1 -> "Single download"
+                                else -> "Unlimited access"
+                            })
+                            store.remaining(link)?.let { Text(if (link.policy.requiresSession) (if (it == 0) "Session claimed" else "Session available") else "$it of ${link.policy.maxDownloads} download starts remaining") }
                             if (link.policy.passwordProtected && !store.cloudflare) Text("HTTPS sharing required.")
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (status == "Active" && url != null && (!link.policy.passwordProtected || store.cloudflare)) {

@@ -49,14 +49,65 @@ jobs:
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
 
-      - name: Assemble debug APK
-        run: ./gradlew :android:assembleDebug -PwithFfmpegDecoder -PandroidArm64Only=true
+      - name: Require existing signing credentials
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD" || {
+            echo "::error::Release signing credentials are missing. Configure the existing keystore; no debug APK or replacement key will be published."
+            exit 1
+          }
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/teledrive-release.jks"
+
+      - name: Assemble optimized signed release APK
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/teledrive-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :android:assembleRelease -PwithFfmpegDecoder -PandroidArm64Only=true
+
+      - name: Verify release signature and report DEX size
+        if: github.event_name != 'pull_request'
+        run: |
+          set -eu
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          mkdir -p release-assets
+          for apk in android/build/outputs/apk/release/*-arm64-v8a-release.apk; do
+            test -f "$apk"
+            "$signer" verify --verbose --print-certs "$apk"
+            cp "$apk" release-assets/
+          done
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+          python3 - <<'PYCODE'
+          import glob, zipfile
+          for apk in glob.glob("release-assets/*.apk"):
+              with zipfile.ZipFile(apk) as z:
+                  dex = [f for f in z.infolist() if f.filename.startswith("classes") and f.filename.endswith(".dex")]
+                  print(apk, "DEX count:", len(dex), "DEX bytes:", sum(f.file_size for f in dex))
+          PYCODE
 
       - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
         with:
-          name: TeleDrive-android-arm64
-          path: android/build/outputs/apk/debug/*-arm64-v8a-debug.apk
+          name: TeleDrive-release-arm64
+          path: release-assets/*
           if-no-files-found: error
+
+      - name: Verify unsigned release on pull requests
+        if: github.event_name == 'pull_request'
+        run: ./gradlew :android:assembleRelease -PwithFfmpegDecoder -PandroidArm64Only=true
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/teledrive-release.jks"
 
   windows:
     if: ${{ false }}

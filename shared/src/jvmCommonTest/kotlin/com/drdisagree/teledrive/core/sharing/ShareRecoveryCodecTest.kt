@@ -71,4 +71,23 @@ class ShareRecoveryCodecTest {
         assertEquals(revoked, mergeShareRecovery(updated, state).links.single())
         assertEquals(2, mergeShareRecovery(initial, state).version)
     }
+    @Test fun advancedAccessRulesRequireVersionThreeAndRoundTrip() {
+        val once = ShareAccessPolicy(maxDownloads = 1, accessMode = ShareAccessMode.VIEW_ONCE, allowDownload = false)
+        val single = ShareAccessPolicy(maxDownloads = 1, accessMode = ShareAccessMode.SINGLE_DOWNLOAD)
+        val preview = ShareAccessPolicy(allowDownload = false)
+        for (policy in listOf(once, single, preview)) {
+            assertTrue(policy.valid())
+            assertEquals(3, policy.journalVersion)
+            val record = initial.copy(version = 3, links = listOf(link.copy(policy = policy)))
+            assertEquals(record, codec.decode(key, chat, codec.encode(key, record)))
+            assertTrue(runCatching { codec.encode(key, record.copy(version = 2)) }.isFailure)
+        }
+        assertFalse(once.copy(allowDownload = true).valid())
+        assertFalse(once.copy(maxDownloads = 0).valid())
+        assertFalse(single.copy(maxDownloads = 2).valid())
+        assertFalse(single.copy(allowDownload = false).valid())
+        assertTrue(ShareAccessPolicy().valid())
+        assertEquals(1, ShareAccessPolicy().journalVersion)
+        assertEquals(2, ShareAccessPolicy(maxDownloads = 5).journalVersion)
+    }
 }

@@ -14,6 +14,7 @@ class ShareRouteTest {
         assertEquals("download", route.matchEntire("/s/$token/download")?.groupValues?.get(2))
         assertEquals("preview", route.matchEntire("/s/$token/preview")?.groupValues?.get(2))
         assertEquals("view", route.matchEntire("/s/$token/view")?.groupValues?.get(2))
+        assertEquals("open", route.matchEntire("/s/$token/open")?.groupValues?.get(2))
         assertNull(route.matchEntire("/s/$token/unknown"))
         assertNull(route.matchEntire("/s/not-a-token"))
     }

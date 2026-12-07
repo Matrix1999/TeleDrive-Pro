@@ -86,6 +86,32 @@ internal class ShareStore(context: Context) {
         preferences.edit().putInt("usage:${link.token}", preferences.getInt("usage:${link.token}", 0) + 1).commit()
     }
 
+    /** A single browser session is claimed atomically, with no reset on restart.
+     * A missing counter on a replacement installation always fails closed. */
+    fun sessionValid(link: ShareLink, secret: String?): Boolean = synchronized(usageLock) {
+        if (!link.policy.requiresSession || active(link.token) != link ||
+            secret == null || !secret.matches(Regex("[a-f0-9]{64}"))) return@synchronized false
+        val hash = preferences.getString("view_hash:${link.token}", null) ?: return@synchronized false
+        val until = preferences.getLong("view_until:${link.token}", 0)
+        until > System.currentTimeMillis() && java.security.MessageDigest.isEqual(
+            hash.toByteArray(), sessionHash(secret).toByteArray())
+    }
+
+    fun claimViewSession(link: ShareLink): String? = synchronized(usageLock) {
+        if (!link.policy.requiresSession || active(link.token) != link ||
+            remaining(link) != 1) return@synchronized null
+        val secret = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+        val until = minOf(System.currentTimeMillis() + 3_600_000L, link.expires.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        if (preferences.edit().putInt("usage:${link.token}", 1)
+                .putString("view_hash:${link.token}", sessionHash(secret))
+                .putLong("view_until:${link.token}", until).commit()) secret else null
+    }
+
+    private fun sessionHash(secret: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.US_ASCII))
+            .joinToString("") { "%02x".format(it) }
+
     /** Import the previous version's on-device links only into their own drive. */
     fun legacySnapshot(chatId: Long): ShareRecoveryManifest {
         val links = preferences.all.keys.filter { it.startsWith("link:") }
@@ -97,7 +123,7 @@ internal class ShareStore(context: Context) {
         // Legacy settings were global. Migrate them once into the selected drive.
         val config = if (activeChat == 0L && (oldDomain.isNotBlank() || oldCloudflare))
             ShareRecoverySettings(oldCloudflare, oldDomain) else null
-        return ShareRecoveryManifest(version = if (links.any { it.policy != ShareAccessPolicy() }) 2 else 1, chatId = chatId, settings = config, links = links)
+        return ShareRecoveryManifest(version = links.maxOfOrNull { it.policy.journalVersion } ?: 1, chatId = chatId, settings = config, links = links)
     }
 
     @Synchronized

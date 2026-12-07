@@ -483,3 +483,14 @@ TDLib is BSL-1.0. The prebuilt Android wrapper (`tdlibx/td`) is Apache-2.0.
 Configure your domain and connector token once. After the encrypted sharing registry is recovered, TeleDrive automatically starts the saved Cloudflare sharing configuration while the app is visible. Existing saved tokens migrate without re-entry. The file menu's Copy download link action starts the connector if necessary and copies the public URL directly; the Shared links manager does the same for Copy and QR. Existing valid tokens and expiration rules are preserved. A newly copied link still defaults to 24 hours; use Share link → Never expires for a persistent URL.
 
 Stop server pauses automatic startup until you explicitly copy a public link or reconnect. Failed revocations block automatic and manual startup until their tombstones are confirmed. Switching accounts stops the previous server without forgetting its connection preference. The phone remains the origin: no VPS or external runtime, and downloads require the phone to be online. Android can stop services or force-stop apps; reopen TeleDrive to resume. Automatic boot startup is not enabled.
+
+
+### 1.9.5: Transfer playback and link access modes
+
+Completed Transfers entries open the existing file preview/player. Copy link and Share actions use the selected drive's verified cloud file. Cancelled, failed and unavailable files cannot be shared from transfer history.
+
+Unlimited access remains the default. Optional HTTPS-only modes include preview-only (direct download route disabled), view once (a recipient explicitly opens a browser session valid for up to one hour, with range/seek support), and single download (one full download start, no byte-range resume). A viewing session is bound to a secure cookie on that browser; it may be reopened in that session until it expires. These modes cannot stop screenshots, recordings, or a recipient saving bytes displayed in a browser. One-time counters persist on the original installation and fail closed on recovery to a different phone. Replace a consumed link explicitly to issue a new URL. Advanced policies use version 3 encrypted recovery records; do not downgrade after creating them.
+
+Quick expiry choices: one hour, 24 hours, seven days, custom date/time, and never expires. Existing links keep their access policy until explicitly updated.
+
+The main Android CI builds an R8-minified and resource-shrunk release APK, requires the existing signing secrets, verifies the signature and reports the DEX count and size. It does not fall back to debug or generate a replacement signing key. A signing certificate mismatch prevents an in-place upgrade; do not uninstall the existing app to work around it.

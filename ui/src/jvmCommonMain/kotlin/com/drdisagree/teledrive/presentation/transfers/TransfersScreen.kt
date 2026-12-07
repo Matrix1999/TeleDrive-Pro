@@ -1,6 +1,19 @@
 package com.drdisagree.teledrive.presentation.transfers
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.model.DriveFile
+import org.koin.compose.koinInject
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -119,9 +132,27 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun TransfersScreen(
     onBack: () -> Unit,
+    onOpenFile: (String) -> Unit = {},
     viewModel: TransfersViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sharing = LocalWebSharingActions.current
+    val files = koinInject<FileRepository>()
+    val settings = koinInject<SettingsRepository>()
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    fun withCompletedFile(transfer: TransferTask, needsRemote: Boolean, action: (DriveFile) -> Unit) {
+        scope.launch {
+            try {
+                val file = transfer.fileId?.let { files.getFile(it) }
+                val chat = settings.preferences.first().storageChatId
+                if (transfer.state == TransferState.COMPLETED && file != null && !file.isTrashed &&
+                    file.chatId == chat && (!needsRemote || file.hasRemoteCopy)) action(file)
+                else snackbar.showSnackbar("This completed file is no longer available in the current drive.")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { snackbar.showSnackbar("Could not open this file.") }
+        }
+    }
     var confirmClearFinished by remember { mutableStateOf(false) }
     var confirmCancelAll by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -167,6 +198,7 @@ fun TransfersScreen(
     val lifted by rememberToolbarLift(listState)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 colors = liftedTopAppBarColors(lifted),
@@ -333,7 +365,11 @@ fun TransfersScreen(
                 )
             }
             section("finished", finishedTitle, visibleDone, state.completedTotal) { transfer ->
-                TransferRow(transfer = transfer, modifier = itemModifier(transfer))
+                val completed = transfer.state == TransferState.COMPLETED && transfer.fileId != null
+                TransferRow(transfer = transfer, modifier = itemModifier(transfer),
+                    onOpen = if (completed) ({ withCompletedFile(transfer, false) { onOpenFile(it.id) } }) else null,
+                    onCopyLink = if (completed && sharing != null) ({ withCompletedFile(transfer, true) { sharing.copyFileLink(it.id) } }) else null,
+                    onShareLink = if (completed && sharing != null) ({ withCompletedFile(transfer, true) { sharing.openFile(it.id) } }) else null)
             }
         }
     }
@@ -414,6 +450,9 @@ private fun TransferRow(
     onPrimary: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
     actionsFocusable: Boolean = true,
+    onOpen: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
+    onShareLink: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -426,7 +465,7 @@ private fun TransferRow(
             .semantics(mergeDescendants = true) {}
             .clip(MaterialTheme.shapes.medium)
             .indication(interactionSource, ripple())
-            .focusable(interactionSource = interactionSource)
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier.focusable(interactionSource = interactionSource))
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -491,6 +530,15 @@ private fun TransferRow(
                             }
                         )
                     }
+                }
+            }
+            if (onOpen != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    val isMedia = transfer.displayName.substringAfterLast('.').lowercase() in
+                        setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "mp4", "mkv", "webm", "mov", "avi", "3gp")
+                    TextButton(onClick = onOpen) { Text(if (isMedia) "Play" else "Open") }
+                    onCopyLink?.let { TextButton(onClick = it) { Text("Copy link") } }
+                    onShareLink?.let { TextButton(onClick = it) { Text("Share") } }
                 }
             }
             if (transfer.state == TransferState.RUNNING ||

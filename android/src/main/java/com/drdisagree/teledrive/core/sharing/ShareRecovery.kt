@@ -65,7 +65,7 @@ internal class ShareRecovery(
         }
         val chosenPolicy = policy ?: existing?.policy ?: ShareAccessPolicy()
         require(chosenPolicy.valid())
-        require(!chosenPolicy.passwordProtected || state.settings?.cloudflare == true) { "Password protection requires HTTPS sharing." }
+        require(!(chosenPolicy.passwordProtected || chosenPolicy.restricted || !chosenPolicy.allowDownload) || state.settings?.cloudflare == true) { "Password protection requires HTTPS sharing." }
         val reuse = existing?.takeIf { !replaceToken && it.policy == chosenPolicy }
         val record = ShareRecoveryLink(
             reuse?.token ?: UUID.randomUUID().toString().replace("-", ""),
@@ -73,7 +73,7 @@ internal class ShareRecovery(
         )
         val superseded = state.links.filter { !it.revoked && it.fileId == file.id && it.token != record.token }
             .map { it.copy(revoked = true) }
-        val delta = ShareRecoveryManifest(version = if (chosenPolicy != ShareAccessPolicy() || state.version == 2) 2 else 1,
+        val delta = ShareRecoveryManifest(version = maxOf(state.version, chosenPolicy.journalVersion),
             chatId = chatId, links = superseded + record)
         publish(chatId, delta)
         if (reuse == null) store.initializeQuota(record)

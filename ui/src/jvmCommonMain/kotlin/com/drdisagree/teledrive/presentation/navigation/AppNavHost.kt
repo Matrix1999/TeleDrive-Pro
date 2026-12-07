@@ -163,7 +163,8 @@ fun AppNavHost(
             )
         }
         composable<Route.Transfers> {
-            TransfersScreen(onBack = { navController.popBackStackOnce() })
+            TransfersScreen(onBack = { navController.popBackStackOnce() },
+                onOpenFile = { id -> navController.navigateOnce(Route.Preview(fileId = id)) })
         }
         composable<Route.Search> {
             SearchScreen(

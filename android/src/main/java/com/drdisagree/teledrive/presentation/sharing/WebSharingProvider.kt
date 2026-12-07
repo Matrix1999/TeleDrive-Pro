@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,8 @@ import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.sharing.ShareAccessPolicy
+import com.drdisagree.teledrive.core.sharing.ShareAccessMode
+import com.drdisagree.teledrive.core.sharing.ShareHttpServer
 import com.drdisagree.teledrive.core.sharing.ShareRecovery
 import com.drdisagree.teledrive.core.sharing.ShareRecoveryNeedsPassphrase
 import com.drdisagree.teledrive.core.common.AppResult
@@ -572,6 +575,9 @@ private fun FileLinkDialog(
     var link by remember(file.id) { mutableStateOf<ShareLink?>(null) }
     var base by remember(file.id) { mutableStateOf<String?>(null) }
     var hours by remember(file.id) { mutableStateOf("24") }
+    var accessMode by remember(file.id) { mutableStateOf(ShareAccessMode.UNLIMITED) }
+    var allowDownload by remember(file.id) { mutableStateOf(true) }
+    val previewSupported = file.mimeType.lowercase() in ShareHttpServer.PREVIEW_TYPES
     var permanent by remember(file.id) { mutableStateOf(false) }
     var customDate by remember(file.id) { mutableStateOf(false) }
     var expiryDate by remember(file.id) { mutableStateOf("") }
@@ -603,6 +609,8 @@ private fun FileLinkDialog(
         link = saved?.takeIf { it.matches(file) }
         base = if (isCloudflare) address else local
         if (!loaded) {
+            accessMode = saved?.policy?.accessMode ?: ShareAccessMode.UNLIMITED
+            allowDownload = saved?.policy?.allowDownload ?: true
             permanent = saved?.expires == 0L
             saved?.expires?.takeIf { it > 0 }?.let {
                 expiryDate = formatShareExpiry(it)
@@ -627,8 +635,14 @@ private fun FileLinkDialog(
                     } else {
                         val expires = if (permanent) 0L else if (customDate) requireNotNull(customExpiry)
                         else System.currentTimeMillis() + requireNotNull(hoursValue) * 3_600_000L
-                        val policy = if (replacePassword) ShareAccessPolicy.create(secret, 0)
-                            else (link?.policy ?: ShareAccessPolicy()).copy(maxDownloads = 0)
+                        val quota = if (accessMode == ShareAccessMode.UNLIMITED) 0 else 1
+                        val policy = (if (replacePassword) ShareAccessPolicy.create(secret, quota)
+                            else (link?.policy ?: ShareAccessPolicy()).copy(maxDownloads = quota))
+                            .copy(accessMode = accessMode, allowDownload = when (accessMode) {
+                                ShareAccessMode.VIEW_ONCE -> false
+                                ShareAccessMode.SINGLE_DOWNLOAD -> true
+                                ShareAccessMode.UNLIMITED -> allowDownload
+                            })
                         recovery.save(chatId, file, expires, policy, replaceLink)
                     }
                 }
@@ -666,6 +680,8 @@ private fun FileLinkDialog(
                     val existing = store.forFile(file.id)?.takeIf {
                         it.matches(file) && (it.expires == 0L || it.expires > System.currentTimeMillis())
                     }
+                    val previous = store.forFile(file.id)
+                    check(existing != null || previous?.policy?.restricted != true) { "Replace the expired one-time link explicitly." }
                     existing ?: recovery.save(drive, file, System.currentTimeMillis() + 86_400_000L)
                 }
                 link = current
@@ -677,7 +693,8 @@ private fun FileLinkDialog(
                 } else feedback = "Local link copied."
                 check(store.activeChat == drive && !ProfileRuntime.switching &&
                     store.active(current.token) == current)
-                val download = "$address/s/${current.token}" + if (preview) "/preview" else ""
+                check((store.remaining(current) ?: 1) > 0) { "Link already used; explicitly replace it in Share settings." }
+                val download = "$address/s/${current.token}" + if (preview || !current.policy.allowDownload) "/preview" else ""
                 context.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("TeleDrive download link", download))
                 copyAnimation++
@@ -691,6 +708,8 @@ private fun FileLinkDialog(
                 feedback = when {
                     store.pendingRevocations(drive).isNotEmpty() -> "Sharing paused for safety. Retry the failed revocation in Shared links."
                     isCloudflare && !credentials.has(drive, address) -> "Set up the Cloudflare connector token once in Sharing server."
+                    link?.let { store.remaining(it) == 0 || it.policy.restricted && it.expires > 0 && it.expires <= System.currentTimeMillis() } == true ->
+                        "One-time link used or expired. Replace it in Share link settings."
                     else -> "Could not prepare the public link. Check your connection and retry."
                 }
             } finally {
@@ -770,7 +789,27 @@ private fun FileLinkDialog(
                 else if (status != ShareServerService.RUNNING) Text("Start the local server in Sharing server to make links reachable.")
                 if (base == null && loaded) Text("Set up an address in Settings → Sharing server.")
                 if (eligible) {
-                    FilterChip(permanent, { permanent = !permanent }, label = { Text("Never expires") })
+                    Text("Access type", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                    FilterChip(accessMode == ShareAccessMode.UNLIMITED, { accessMode = ShareAccessMode.UNLIMITED; allowDownload = true },
+                        label = { Text("Unlimited access") }, enabled = !busy)
+                    FilterChip(accessMode == ShareAccessMode.VIEW_ONCE, { accessMode = ShareAccessMode.VIEW_ONCE; allowDownload = false },
+                        label = { Text("View once") }, enabled = !busy && isCloudflare && previewSupported)
+                    FilterChip(accessMode == ShareAccessMode.SINGLE_DOWNLOAD, { accessMode = ShareAccessMode.SINGLE_DOWNLOAD; allowDownload = true },
+                        label = { Text("Single download") }, enabled = !busy && isCloudflare)
+                    if (accessMode == ShareAccessMode.VIEW_ONCE) Text("One browser session, up to one hour. Screenshots and saving displayed media cannot be prevented.")
+                    if (accessMode == ShareAccessMode.SINGLE_DOWNLOAD) Text("One full download start. Interrupted downloads cannot resume.")
+                    if (!previewSupported) Text("Browser preview is unavailable for this file type.")
+                    if (accessMode == ShareAccessMode.UNLIMITED && isCloudflare && previewSupported) {
+                        FilterChip(allowDownload, { allowDownload = !allowDownload }, label = { Text(if (allowDownload) "Direct downloads allowed" else "Preview only") }, enabled = !busy)
+                    }
+                    Text("Expiration", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                    FilterChip(permanent, { permanent = !permanent }, label = { Text("Never expires") }, enabled = !busy)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("1" to "1 hour", "24" to "24 hours", "168" to "7 days").forEach { (value, label) ->
+                            FilterChip(!permanent && !customDate && hours == value, { permanent = false; customDate = false; hours = value },
+                                label = { Text(label) }, enabled = !busy)
+                        }
+                    }
                     if (!permanent) {
                         FilterChip(customDate, { customDate = !customDate }, label = { Text("Custom date and time") })
                         if (customDate) {
@@ -787,7 +826,9 @@ private fun FileLinkDialog(
                             Text("Recipients use username teledrive and this password. HTTPS only.")
                         }
                     } else Text("Password protection requires Cloudflare HTTPS.")
-                    if ((link?.policy?.maxDownloads ?: 0) > 0) Text("This older link has a download limit. Saving replaces it with an unlimited link and revokes the old URL.")
+                    if (link?.policy?.let { it.maxDownloads > 0 && it.accessMode == ShareAccessMode.UNLIMITED } == true)
+                        Text("This older link has a download limit. Choose an access type to replace it.")
+                    if (link?.let { store.remaining(it) == 0 } == true) Text("This link has already been used. Enable Replace link to issue a new one.")
                     if (link != null) FilterChip(replaceLink, { replaceLink = !replaceLink }, label = { Text("Replace link") })
                     Text("Changing access rules replaces the URL and revokes the old link.")
                     link?.let {
@@ -802,8 +843,11 @@ private fun FileLinkDialog(
                     val addressMode = if (url.startsWith("https://")) "Cloudflare domain" else "Local network"
                     Text(addressMode, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
                     Text(url)
-                    FilledTonalButton(enabled = !busy, onClick = { base?.let { copyDirect(it) } }) { Text("Copy download link") }
-                    TextButton(enabled = !busy, onClick = { base?.let { copyDirect(it, preview = true) } }) { Text("Copy preview link") }
+                    FilledTonalButton(enabled = !busy && (link?.let { store.remaining(it) } ?: 1) > 0, onClick = { base?.let { copyDirect(it) } }) {
+                        Text(if (link?.policy?.allowDownload == false) "Copy viewing link" else if (link?.policy?.accessMode == ShareAccessMode.SINGLE_DOWNLOAD) "Copy single-download link" else "Copy download link")
+                    }
+                    if (previewSupported && link?.policy?.accessMode != ShareAccessMode.SINGLE_DOWNLOAD)
+                        TextButton(enabled = !busy && (link?.let { store.remaining(it) } ?: 1) > 0, onClick = { base?.let { copyDirect(it, preview = true) } }) { Text("Copy preview link") }
                 }
                 if (link != null) TextButton(enabled = eligible && !busy, onClick = { change(revoke = true) }) {
                     Text("Revoke link")
@@ -813,7 +857,9 @@ private fun FileLinkDialog(
         },
         confirmButton = {
             TextButton(enabled = loaded && !busy && eligible && base != null && expiryValid &&
-                (!replacePassword || password.isEmpty() || password.length in 8..256),
+                (!replacePassword || password.isEmpty() || password.length in 8..256) &&
+                (isCloudflare || accessMode == ShareAccessMode.UNLIMITED && allowDownload) &&
+                (accessMode != ShareAccessMode.VIEW_ONCE && allowDownload || previewSupported),
                 onClick = { change(revoke = false) }) {
                 Text(if (link == null) "Create link" else "Save link settings")
             }

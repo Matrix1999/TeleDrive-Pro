@@ -53,11 +53,11 @@ class ShareRecoveryCodec(private val crypto: StreamCrypto) {
     }
 
     private fun validate(manifest: ShareRecoveryManifest, chatId: Long) {
-        require(manifest.version in 1..2 && manifest.chatId == chatId && chatId != 0L)
+        require(manifest.version in 1..3 && manifest.chatId == chatId && chatId != 0L)
         require(manifest.links.all {
             it.chatId == chatId && it.messageId != 0L && it.fileId.isNotBlank() &&
                 it.expires >= 0 && it.token.matches(Regex("[0-9a-f]{32}")) &&
-                it.policy.valid() && (manifest.version >= 2 || it.policy == ShareAccessPolicy())
+                it.policy.valid() && manifest.version >= it.policy.journalVersion
         })
     }
 }
