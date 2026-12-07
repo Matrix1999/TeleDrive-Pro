@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.core.sharing
 
 import com.drdisagree.teledrive.core.media.MediaSourceFactory
+import com.drdisagree.teledrive.core.common.SafeLog
+import java.io.IOException
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import java.io.BufferedOutputStream
 import java.io.InputStream
@@ -44,6 +46,9 @@ internal class ShareHttpServer(
                 }
             } catch (_: java.util.concurrent.RejectedExecutionException) {
                 clients.remove(client)
+                runCatching {
+                    respond(client.getOutputStream(), "503 Service Unavailable", headers = listOf("Retry-After" to "5"))
+                }
                 client.close()
             }
         }
@@ -120,16 +125,14 @@ internal class ShareHttpServer(
             val inline = action == "view" && preview != null
             val encoded = URLEncoder.encode(file.name, "UTF-8").replace("+", "%20").replace("*", "%2A")
             val disposition = if (inline) "inline" else "attachment"
-            runBlocking {
-                val source = sources.sourceFor(file)
-                if (source == null) {
-                    respond(output, "503 Service Unavailable")
-                    return@runBlocking
-                }
-                source.use {
-                    val size = it.size()
+            var responseStarted = false
+            try {
+                runBlocking {
+                    val size = file.sizeBytes
+                    require(size >= 0)
                     val range = request.range?.let { value -> parseRange(value, size) }
                     if (request.range != null && range == null) {
+                        responseStarted = true
                         respond(output, "416 Range Not Satisfiable", headers = listOf("Content-Range" to "bytes */$size"))
                         return@runBlocking
                     }
@@ -141,21 +144,47 @@ internal class ShareHttpServer(
                         add("Accept-Ranges" to if (link.policy.maxDownloads > 0) "none" else "bytes")
                         if (range != null) add("Content-Range" to "bytes $start-$end/$size")
                     }
-                    if (!request.head && !store.claimDownload(link)) {
-                        respond(output, "403 Forbidden")
+                    val length = (end - start + 1).coerceAtLeast(0)
+                    val status = if (range == null) "200 OK" else "206 Partial Content"
+                    // HEAD must not start and immediately cancel an underlying Telegram download.
+                    if (request.head) {
+                        responseStarted = true
+                        respond(output, status, length, headers)
                         return@runBlocking
                     }
-                    respond(output, if (range == null) "200 OK" else "206 Partial Content",
-                        (end - start + 1).coerceAtLeast(0), headers)
-                    if (request.head) return@runBlocking
-                    var position = start
-                    while (position <= end && !client.isClosed && store.active(link.token) == link) {
-                        val bytes = it.read(position, minOf(256L * 1024, end - position + 1).toInt())
-                        if (bytes.isEmpty()) break
-                        output.write(bytes)
-                        position += bytes.size
+                    val source = sources.sourceFor(file) ?: throw IOException("Source unavailable")
+                    source.use {
+                        check(it.size() == size) { "Remote size differs from indexed size" }
+                        // Do not advertise success until actual bytes can be retrieved.
+                        val first = if (length == 0L) ByteArray(0) else
+                            it.read(start, minOf(256L * 1024, length).toInt()).also { bytes ->
+                                if (bytes.isEmpty() || bytes.size > length) throw IOException("Invalid initial file read")
+                            }
+                        if (!store.claimDownload(link)) {
+                            responseStarted = true
+                            respond(output, "403 Forbidden")
+                            return@runBlocking
+                        }
+                        responseStarted = true
+                        respond(output, status, length, headers)
+                        output.write(first)
+                        output.flush()
+                        var position = start + first.size
+                        while (position <= end && !client.isClosed && store.active(link.token) == link) {
+                            val count = minOf(256L * 1024, end - position + 1).toInt()
+                            val bytes = it.read(position, count)
+                            if (bytes.isEmpty() || bytes.size > count) throw IOException("Invalid file read")
+                            output.write(bytes)
+                            output.flush()
+                            position += bytes.size
+                        }
                     }
-                    output.flush()
+                }
+            } catch (e: Exception) {
+                // Log only the exception type, never tokens, filenames, paths or raw TDLib messages.
+                SafeLog.w("ShareHttpServer", "File delivery failed (${e.javaClass.simpleName}); responseStarted=$responseStarted")
+                if (!responseStarted && !client.isClosed) {
+                    respond(output, "503 Service Unavailable", headers = listOf("Retry-After" to "10"))
                 }
             }
         }

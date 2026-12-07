@@ -52,16 +52,15 @@ class PartedMediaByteSource(
     private suspend fun readPlain(active: OpenPart, within: Long, count: Int): ByteArray {
         readDownloaded(active.fileId, within, count.toLong())?.let { return it }
         awaitAvailable(active.fileId, within, count.toLong())
-        return telegramClient.readFilePart(active.fileId, within, count.toLong())
+        return readDownloaded(active.fileId, within, count.toLong())
+            ?: throw IOException("Telegram part unavailable after buffering")
     }
 
     private suspend fun readDownloaded(
         fileId: Int,
         position: Long,
         count: Long
-    ): ByteArray? = runCatching {
-        telegramClient.readFilePart(fileId, position, count).takeIf { it.isNotEmpty() }
-    }.getOrNull()
+    ): ByteArray? = readTelegramRange(telegramClient, fileId, position, count)
 
     private suspend fun readEncrypted(active: OpenPart, within: Long, count: Int): ByteArray {
         val key = contentKey ?: throw IOException("Encryption key missing")
@@ -77,7 +76,7 @@ class PartedMediaByteSource(
             )
             val sealed = readDownloaded(active.fileId, start, span) ?: run {
                 awaitAvailable(active.fileId, start, span)
-                telegramClient.readFilePart(active.fileId, start, span)
+                readDownloaded(active.fileId, start, span) ?: throw IOException("Encrypted frame unavailable")
             }
             frame = streamCrypto.decryptFrame(key, salt, wanted, sealed)
             frameIndex = wanted
@@ -102,7 +101,7 @@ class PartedMediaByteSource(
         val salt = if (encrypted) {
             val headerSize = streamCrypto.headerSize().toLong()
             awaitAvailable(info.fileId, 0, headerSize)
-            streamCrypto.saltOf(telegramClient.readFilePart(info.fileId, 0, headerSize))
+            streamCrypto.saltOf(readDownloaded(info.fileId, 0, headerSize) ?: throw IOException("Encrypted header unavailable"))
         } else {
             null
         }
