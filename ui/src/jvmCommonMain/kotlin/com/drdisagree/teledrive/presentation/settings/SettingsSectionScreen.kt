@@ -1088,6 +1088,14 @@ private fun AdvancedSection(
         }
         add {
             SettingsSwitchRow(
+                title = "Adaptive transfer engine",
+                subtitle = "Adjust parallel slots for metered networks, available CPU and memory. Respect Telegram rate limits.",
+                checked = prefs.adaptiveTransfers,
+                onChange = { enabled -> viewModel.update { it.copy(adaptiveTransfers = enabled) } }
+            )
+        }
+        add {
+            SettingsSwitchRow(
                 title = "High-speed transfers",
                 subtitle = "Use up to six parallel transfers. May increase battery and data usage.",
                 checked = prefs.transferConcurrency == 6,

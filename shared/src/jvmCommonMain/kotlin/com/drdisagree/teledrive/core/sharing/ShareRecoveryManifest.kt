@@ -29,7 +29,9 @@ data class ShareRecoveryLink(
     val chatId: Long,
     val messageId: Long,
     val expires: Long,
-    val revoked: Boolean = false
+    val revoked: Boolean = false,
+    val policy: ShareAccessPolicy = ShareAccessPolicy(),
+    val displayName: String? = null
 )
 
 class ShareRecoveryCodec(private val crypto: StreamCrypto) {
@@ -51,10 +53,11 @@ class ShareRecoveryCodec(private val crypto: StreamCrypto) {
     }
 
     private fun validate(manifest: ShareRecoveryManifest, chatId: Long) {
-        require(manifest.version == 1 && manifest.chatId == chatId && chatId != 0L)
+        require(manifest.version in 1..2 && manifest.chatId == chatId && chatId != 0L)
         require(manifest.links.all {
             it.chatId == chatId && it.messageId != 0L && it.fileId.isNotBlank() &&
-                it.expires >= 0 && it.token.matches(Regex("[0-9a-f]{32}"))
+                it.expires >= 0 && it.token.matches(Regex("[0-9a-f]{32}")) &&
+                it.policy.valid() && (manifest.version >= 2 || it.policy == ShareAccessPolicy())
         })
     }
 }
@@ -69,5 +72,5 @@ fun mergeShareRecovery(
     for (record in next.links) {
         if (records[record.token]?.revoked != true) records[record.token] = record
     }
-    return previous.copy(settings = next.settings ?: previous.settings, links = records.values.toList())
+    return previous.copy(version = maxOf(previous.version, next.version), settings = next.settings ?: previous.settings, links = records.values.toList())
 }

@@ -49,4 +49,26 @@ class ShareRecoveryCodecTest {
         val combined = mergeShareRecovery(initial, ShareRecoveryManifest(chatId = chat, links = listOf(other)))
         assertEquals(setOf(link, other), combined.links.toSet())
     }
+    @Test fun protectedPolicyRoundTripAndWrongPassword() {
+        val password = "test-password-123".toCharArray()
+        val policy = ShareAccessPolicy.create(password, 5)
+        assertTrue(policy.valid())
+        assertTrue(policy.verify(password))
+        assertFalse(policy.verify("wrong-password".toCharArray()))
+        val protected = link.copy(policy = policy, displayName = "document.pdf")
+        val manifest = initial.copy(version = 2, links = listOf(protected))
+        assertEquals(manifest, codec.decode(key, chat, codec.encode(key, manifest)))
+        assertTrue(runCatching { codec.encode(key, manifest.copy(version = 1)) }.isFailure)
+        assertFalse(policy.copy(salt = "broken").valid())
+        assertFalse(policy.copy(maxDownloads = -1).valid())
+    }
+
+    @Test fun revocationOfProtectedLinkCannotBeReplayed() {
+        val protected = link.copy(policy = ShareAccessPolicy(maxDownloads = 3))
+        val state = initial.copy(version = 2, links = listOf(protected))
+        val revoked = protected.copy(revoked = true)
+        val updated = mergeShareRecovery(state, state.copy(links = listOf(revoked)))
+        assertEquals(revoked, mergeShareRecovery(updated, state).links.single())
+        assertEquals(2, mergeShareRecovery(initial, state).version)
+    }
 }

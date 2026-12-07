@@ -42,6 +42,7 @@ import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.sharing.ShareAccessPolicy
 import com.drdisagree.teledrive.core.sharing.ShareRecovery
 import com.drdisagree.teledrive.core.sharing.ShareRecoveryNeedsPassphrase
 import com.drdisagree.teledrive.core.common.AppResult
@@ -97,15 +98,28 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     }
     val readyChat = recoveredChat?.takeIf { it == chat && auth == TelegramAuthState.Ready }
     var editingServer by remember { mutableStateOf(false) }
+    var managingLinks by remember { mutableStateOf(false) }
+    var checkingHealth by remember { mutableStateOf(false) }
+    var restoringFiles by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var copyMode by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(LocalWebSharingActions provides WebSharingActions(
         openFile = { copyMode = false; selected = it },
         openSettings = { editingServer = true },
-        copyFileLink = { copyMode = true; selected = it }
+        copyFileLink = { copyMode = true; selected = it },
+        openManager = { managingLinks = true },
+        openHealth = { checkingHealth = true },
+        openRestore = { restoringFiles = true }
     ), content = content)
 
+    if (restoringFiles) RestoreCenterScreen(chat, files) { restoringFiles = false }
+    if (checkingHealth) BackupHealthScreen(chat, telegram, files) { checkingHealth = false }
+    if (managingLinks && selected == null && !editingServer) key(readyChat) {
+        SharedLinksScreen(store, recovery, files, readyChat, recoveryMessage,
+            onRetry = { retry++ }, onServer = { editingServer = true },
+            onEdit = { copyMode = false; selected = it }, onClose = { managingLinks = false })
+    }
     if (editingServer) key(readyChat) {
         ServerDialog(store, recovery, readyChat, recoveryMessage, { retry++ }) { editingServer = false }
     }
@@ -150,6 +164,8 @@ private fun ServerDialog(
     var token by remember { mutableStateOf("") }
     var credentialRevision by remember { mutableStateOf(0) }
     var terminalOpen by remember { mutableStateOf(false) }
+    var testingRoute by remember { mutableStateOf(false) }
+    var routeResult by remember { mutableStateOf<String?>(null) }
     var command by remember { mutableStateOf("") }
     var cloudflare by remember { mutableStateOf(store.cloudflare) }
     var domain by remember { mutableStateOf(store.domain) }
@@ -294,6 +310,40 @@ private fun ServerDialog(
                     OutlinedTextField(domain, { domain = it }, label = { Text("Public hostname") },
                         singleLine = true, enabled = chatId != null && !running && !busy)
                     Text("Cloudflare: $tunnelStatus")
+                    TextButton(enabled = running && hostname != null && !testingRoute, onClick = {
+                        val challenge = ShareServerService.healthChallenge
+                        val address = hostname
+                        if (challenge != null && address != null) {
+                            testingRoute = true
+                            routeResult = null
+                            scope.launch {
+                                try {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        val connection = java.net.URL("$address/health/$challenge").openConnection() as javax.net.ssl.HttpsURLConnection
+                                        try {
+                                            connection.instanceFollowRedirects = false
+                                            connection.connectTimeout = 8_000
+                                            connection.readTimeout = 8_000
+                                            connection.useCaches = false
+                                            connection.responseCode == 200 && connection.inputStream.use { input ->
+                                                val data = java.io.ByteArrayOutputStream()
+                                                repeat(128) {
+                                                    val byte = input.read()
+                                                    if (byte == -1) return@use data.toByteArray().decodeToString() == "TeleDrive:$challenge"
+                                                    data.write(byte)
+                                                }
+                                                false
+                                            }
+                                        } finally { connection.disconnect() }
+                                    }
+                                    routeResult = if (ok) "Public HTTPS route reaches this phone." else "Public route does not reach this connector. Check hostname, tunnel and origin."
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { routeResult = "HTTPS route test failed. Check DNS, tunnel and internet access." }
+                                finally { testingRoute = false }
+                            }
+                        }
+                    }) { Text(if (testingRoute) "Testing public route…" else "Test public HTTPS route") }
+                    routeResult?.let { Text(it) }
                     OutlinedTextField(
                         token, { token = it }, label = {
                             Text(if (tokenSaved) "Replace saved connector token" else "Cloudflare connector token")
@@ -378,12 +428,21 @@ private fun FileLinkDialog(
     var base by remember(file.id) { mutableStateOf<String?>(null) }
     var hours by remember(file.id) { mutableStateOf("24") }
     var permanent by remember(file.id) { mutableStateOf(false) }
+    var customDate by remember(file.id) { mutableStateOf(false) }
+    var expiryDate by remember(file.id) { mutableStateOf("") }
+    var password by remember(file.id) { mutableStateOf("") }
+    var replacePassword by remember(file.id) { mutableStateOf(false) }
+    var maxDownloads by remember(file.id) { mutableStateOf("0") }
+    var replaceLink by remember(file.id) { mutableStateOf(false) }
     var loaded by remember(file.id) { mutableStateOf(false) }
     var busy by remember(file.id) { mutableStateOf(false) }
     var feedback by remember(file.id) { mutableStateOf<String?>(null) }
     var copyAnimation by remember(file.id) { mutableStateOf(0) }
     val eligible = chatId != null && file.chatId == chatId && file.hasRemoteCopy && file.remoteFileId != null && !file.isTrashed
     val hoursValue = hours.toLongOrNull()?.takeIf { it in 1..87600 }
+    val customExpiry = parseShareExpiry(expiryDate)
+    val limit = maxDownloads.toIntOrNull()?.takeIf { it in 0..100_000 }
+    val expiryValid = permanent || if (customDate) customExpiry != null else hoursValue != null
     val url = link?.takeIf { it.matches(file) }?.let { existing -> base?.let { "$it/s/${existing.token}" } }
     LaunchedEffect(file.id, status, chatId) {
         if (chatId == null) {
@@ -400,35 +459,48 @@ private fun FileLinkDialog(
         lanUrl = local
         link = saved?.takeIf { it.matches(file) }
         base = if (isCloudflare) address else local
-        if (!loaded) permanent = saved?.expires == 0L
+        if (!loaded) {
+            permanent = saved?.expires == 0L
+            maxDownloads = (saved?.policy?.maxDownloads ?: 0).toString()
+            saved?.expires?.takeIf { it > 0 }?.let {
+                expiryDate = formatShareExpiry(it)
+                customDate = true
+            }
+        }
         loaded = true
     }
 
     fun change(revoke: Boolean) {
         if (chatId == null) return
         busy = true
+        val secret = password.toCharArray()
         scope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
+            try {
+                val result = withContext(Dispatchers.IO) {
                     if (revoke) {
                         recovery.revoke(chatId, file)
                         null
                     } else {
-                        val expires = if (permanent) 0L else
-                            System.currentTimeMillis() + requireNotNull(hoursValue) * 3_600_000L
-                        recovery.save(chatId, file, expires)
+                        val expires = if (permanent) 0L else if (customDate) requireNotNull(customExpiry)
+                        else System.currentTimeMillis() + requireNotNull(hoursValue) * 3_600_000L
+                        val policy = if (replacePassword) ShareAccessPolicy.create(secret, requireNotNull(limit))
+                            else (link?.policy ?: ShareAccessPolicy()).copy(maxDownloads = requireNotNull(limit))
+                        recovery.save(chatId, file, expires, policy, replaceLink)
                     }
                 }
-            }
-            result.onSuccess {
-                link = it
-                feedback = if (revoke) "Link revoked." else "Link saved."
-            }.onFailure {
-                if (it is CancellationException) throw it
+                link = result
+                feedback = if (revoke) "Link revoked." else "Link saved. Copy the current URL."
+                replacePassword = false
+                replaceLink = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
                 feedback = "Cloud recovery update failed. Retry online."
                 if (revoke) ShareServerService.stop(context)
+            } finally {
+                secret.fill('\u0000')
+                password = ""
+                busy = false
             }
-            busy = false
         }
     }
 
@@ -517,8 +589,27 @@ private fun FileLinkDialog(
                 if (base == null && loaded) Text("Set up an address in Settings → Sharing server.")
                 if (eligible) {
                     FilterChip(permanent, { permanent = !permanent }, label = { Text("Never expires") })
-                    if (!permanent) OutlinedTextField(hours, { hours = it },
-                        label = { Text("Expires in hours") }, singleLine = true)
+                    if (!permanent) {
+                        FilterChip(customDate, { customDate = !customDate }, label = { Text("Custom date and time") })
+                        if (customDate) {
+                            OutlinedTextField(expiryDate, { expiryDate = it }, label = { Text("YYYY-MM-DD HH:mm (local)") },
+                                singleLine = true, isError = expiryDate.isNotBlank() && customExpiry == null)
+                        } else OutlinedTextField(hours, { hours = it }, label = { Text("Expires in hours") }, singleLine = true)
+                    }
+                    Text(if (link?.policy?.passwordProtected == true) "Password protected" else "No password")
+                    if (isCloudflare) {
+                        FilterChip(replacePassword, { replacePassword = !replacePassword }, label = { Text("Set / replace password") })
+                        if (replacePassword) {
+                            OutlinedTextField(password, { password = it }, label = { Text("Password (8+ characters; blank removes)") },
+                                visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                            Text("Recipients use username teledrive and this password. HTTPS only.")
+                        }
+                    } else Text("Password protection requires Cloudflare HTTPS.")
+                    OutlinedTextField(maxDownloads, { maxDownloads = it }, label = { Text("Download starts allowed (0 = unlimited)") },
+                        singleLine = true, isError = limit == null)
+                    if ((limit ?: 0) > 0) Text("Each full download start consumes one allowance. Streaming and resume are unavailable for limited links. On a new phone, create a replacement link.")
+                    if (link != null) FilterChip(replaceLink, { replaceLink = !replaceLink }, label = { Text("Replace link and reset allowance") })
+                    Text("Changing access rules replaces the URL and revokes the old link.")
                     link?.let {
                         Text(when {
                             it.expires == 0L -> "Current link has no expiry."
@@ -550,9 +641,10 @@ private fun FileLinkDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = loaded && !busy && eligible && base != null && (permanent || hoursValue != null),
+            TextButton(enabled = loaded && !busy && eligible && base != null && expiryValid && limit != null &&
+                (!replacePassword || password.isEmpty() || password.length in 8..256),
                 onClick = { change(revoke = false) }) {
-                Text(if (link == null) "Create link" else "Update expiry")
+                Text(if (link == null) "Create link" else "Save link settings")
             }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Close") } }

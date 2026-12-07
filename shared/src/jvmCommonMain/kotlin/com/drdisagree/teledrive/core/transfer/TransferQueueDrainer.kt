@@ -12,6 +12,7 @@ import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -38,6 +39,7 @@ class TransferQueueDrainer(
     private val damagedUploadNotifier: DamagedUploadNotifier
 ) {
 
+    private val rateLimitUntil = AtomicLong(0L)
     private val drainLock = Mutex()
     private val claimLock = Mutex()
     private val executing = mutableMapOf<String, TransferEntity>()
@@ -66,6 +68,15 @@ class TransferQueueDrainer(
                                 return@launch
                             }
                             val prefs = settingsRepository.preferences.first()
+                            val wait = rateLimitUntil.get() - System.currentTimeMillis()
+                            if (wait > 0) {
+                                if (nextClaimable(includeBackups = currentHold(prefs) == null) == null && !othersBusy()) {
+                                    if (transferDao.hasQueued(TransferType.BACKUP)) backupsHeld = true
+                                    return@launch
+                                }
+                                delay(wait.coerceAtMost(1_000))
+                                continue
+                            }
                             if (slot >= concurrencyOf(prefs)) {
                                 if (!awaitSlot(slot)) return@launch
                                 continue
@@ -142,8 +153,15 @@ class TransferQueueDrainer(
         backupResumeScheduler.resumeWhen(prefs.backupChargingOnly, prefs.backupWifiOnly)
     }
 
-    private fun concurrencyOf(prefs: UserPreferences): Int =
-        prefs.transferConcurrency.coerceIn(1, MAX_CONCURRENCY)
+    private fun concurrencyOf(prefs: UserPreferences): Int {
+        val cap = prefs.transferConcurrency.coerceIn(1, MAX_CONCURRENCY)
+        if (!prefs.adaptiveTransfers) return cap
+        val runtime = Runtime.getRuntime()
+        val memoryHeadroom = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+        val memoryCap = if (memoryHeadroom < 64L * 1024 * 1024) 1 else if (memoryHeadroom < 128L * 1024 * 1024) 2 else cap
+        val networkCap = if (networkMonitor.currentStatus() == NetworkStatus.METERED) 2 else cap
+        return minOf(cap, runtime.availableProcessors().coerceAtLeast(1), memoryCap, networkCap)
+    }
 
     /**
      * Raising the setting wakes a parked slot at once; returns false once the queue drains so the
@@ -187,6 +205,8 @@ class TransferQueueDrainer(
         while (true) {
             val current = transferDao.byId(transferId) ?: return
             if (current.state != TransferState.RUNNING) return
+            val wait = rateLimitUntil.get() - System.currentTimeMillis()
+            if (wait > 0) { delay(wait.coerceAtMost(1_000)); continue }
 
             when (val outcome = transferExecutor.execute(current)) {
                 is TransferOutcome.Completed -> {
@@ -211,6 +231,10 @@ class TransferQueueDrainer(
                 }
 
                 is TransferOutcome.Failed -> {
+                    outcome.retryAfterSeconds?.takeIf { it > 0 }?.let { seconds ->
+                        val until = System.currentTimeMillis() + seconds.toLong().coerceAtMost(86_400) * 1000L
+                        rateLimitUntil.accumulateAndGet(until) { a, b -> maxOf(a, b) }
+                    }
                     val prefs = settingsRepository.preferences.first()
                     val network = networkMonitor.currentStatus()
                     if (network == NetworkStatus.UNAVAILABLE ||

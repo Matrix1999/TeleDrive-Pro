@@ -8,6 +8,7 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -18,9 +19,11 @@ internal class ShareHttpServer(
     private val store: ShareStore,
     private val files: FileRepository,
     private val sources: MediaSourceFactory,
-    private val listener: ServerSocket
+    private val listener: ServerSocket,
+    private val healthChallenge: String = java.util.UUID.randomUUID().toString()
 ) : AutoCloseable {
     private val servedChat = store.activeChat
+    private val httpsMode = store.cloudflare
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val workers = ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS, SynchronousQueue())
     private val readers = Array(8) { Any() }
@@ -50,6 +53,13 @@ internal class ShareHttpServer(
         client.soTimeout = 5_000
         val request = readRequest(client.getInputStream().buffered()) ?: return
         val output = BufferedOutputStream(client.getOutputStream())
+        if (request.path == "/health/$healthChallenge") {
+            val body = "TeleDrive:$healthChallenge".toByteArray(Charsets.US_ASCII)
+            respond(output, "200 OK", body.size.toLong(), listOf("Content-Type" to "text/plain"))
+            if (!request.head) output.write(body)
+            output.flush()
+            return
+        }
         val match = ROUTE.matchEntire(request.path)
         val token = match?.groupValues?.get(1)
         val link = token?.let(store::active)?.takeIf { it.chatId == servedChat }
@@ -58,12 +68,27 @@ internal class ShareHttpServer(
                 "<p>This link has expired, was revoked, or is unavailable.</p>")
             return
         }
+        if (link.policy.passwordProtected) {
+            if (!httpsMode || !store.cloudflare) {
+                page(output, request.head, "403 Forbidden", "HTTPS required", "<p>Protected links require the HTTPS sharing server.</p>")
+                return
+            }
+            val password = request.authorization?.takeIf { it.startsWith("Basic ", ignoreCase = true) }
+                ?.let { runCatching { String(Base64.getDecoder().decode(it.substring(6)), Charsets.UTF_8) }.getOrNull() }
+                ?.takeIf { it.substringBefore(':') == "teledrive" }
+                ?.substringAfter(':')?.toCharArray()
+            val allowed = password?.let { try { link.policy.verify(it) } finally { it.fill('\u0000') } } ?: false
+            if (!allowed) {
+                respond(output, "401 Unauthorized", headers = listOf("WWW-Authenticate" to "Basic realm=\"TeleDrive ${link.token.take(12)}\", charset=\"UTF-8\""))
+                return
+            }
+        }
         val file = runBlocking { files.getFile(link.fileId) }
         if (file == null || !link.matches(file)) {
             respond(output, "404 Not Found")
             return
         }
-        val preview = file.mimeType.lowercase().takeIf { it in PREVIEW_TYPES }
+        val preview = file.mimeType.lowercase().takeIf { it in PREVIEW_TYPES && link.policy.maxDownloads == 0 }
         val action = match.groupValues[2].ifEmpty { "download" }
         if (action == "preview") {
             val player = when {
@@ -79,8 +104,17 @@ internal class ShareHttpServer(
         }
         // TDLib range requests for the same message share its download state.
         synchronized(readers[(link.messageId.hashCode() and Int.MAX_VALUE) % readers.size]) {
-            if (store.active(link.token) == null) {
+            if (store.active(link.token) != link) {
                 respond(output, "404 Not Found")
+                return
+            }
+            if (link.policy.maxDownloads > 0 && (request.range != null || action == "view")) {
+                page(output, request.head, "403 Forbidden", "Full download required",
+                    "<p>Download-limited links require a full download without range requests or streaming.</p>")
+                return
+            }
+            if ((store.remaining(link) ?: 1) <= 0) {
+                page(output, request.head, "403 Forbidden", "Download limit reached", "<p>Ask the owner for a replacement link.</p>")
                 return
             }
             val inline = action == "view" && preview != null
@@ -104,14 +138,18 @@ internal class ShareHttpServer(
                     val headers = buildList {
                         add("Content-Type" to if (inline) requireNotNull(preview) else "application/octet-stream")
                         add("Content-Disposition" to "$disposition; filename*=UTF-8''$encoded")
-                        add("Accept-Ranges" to "bytes")
+                        add("Accept-Ranges" to if (link.policy.maxDownloads > 0) "none" else "bytes")
                         if (range != null) add("Content-Range" to "bytes $start-$end/$size")
+                    }
+                    if (!request.head && !store.claimDownload(link)) {
+                        respond(output, "403 Forbidden")
+                        return@runBlocking
                     }
                     respond(output, if (range == null) "200 OK" else "206 Partial Content",
                         (end - start + 1).coerceAtLeast(0), headers)
                     if (request.head) return@runBlocking
                     var position = start
-                    while (position <= end && !client.isClosed && store.active(link.token) != null) {
+                    while (position <= end && !client.isClosed && store.active(link.token) == link) {
                         val bytes = it.read(position, minOf(256L * 1024, end - position + 1).toInt())
                         if (bytes.isEmpty()) break
                         output.write(bytes)
@@ -158,11 +196,15 @@ internal class ShareHttpServer(
         val line = readLine(input, deadline)?.split(' ') ?: return null
         if (line.size != 3 || line[0] !in setOf("GET", "HEAD")) return null
         var range: String? = null
+        var authorization: String? = null
         repeat(32) {
             val header = readLine(input, deadline) ?: return null
-            if (header.isEmpty()) return Request(line[0] == "HEAD", line[1], range)
+            if (header.isEmpty()) return Request(line[0] == "HEAD", line[1], range, authorization)
             if (header.substringBefore(':').equals("Range", ignoreCase = true)) {
                 range = header.substringAfter(':').trim()
+            } else if (header.substringBefore(':').equals("Authorization", ignoreCase = true)) {
+                if (authorization != null) return null
+                authorization = header.substringAfter(':').trim()
             }
         }
         return null
@@ -186,7 +228,7 @@ internal class ShareHttpServer(
         clients.forEach { runCatching { it.close() } }
     }
 
-    private data class Request(val head: Boolean, val path: String, val range: String?)
+    private data class Request(val head: Boolean, val path: String, val range: String?, val authorization: String?)
 
     companion object {
         internal val ROUTE = Regex("/s/([a-f0-9]{32})(?:/(view|download|preview))?")

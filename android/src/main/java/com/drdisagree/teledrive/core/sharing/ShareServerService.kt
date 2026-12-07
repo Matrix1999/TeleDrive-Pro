@@ -94,7 +94,9 @@ internal class ShareServerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val http = ShareHttpServer(store, files, sources, listener)
+        val challenge = java.util.UUID.randomUUID().toString()
+        val http = ShareHttpServer(store, files, sources, listener, challenge)
+        healthChallenge = challenge
         server = http
         state.value = RUNNING
         scope.launch(Dispatchers.IO) {
@@ -119,6 +121,7 @@ internal class ShareServerService : Service() {
     }
 
     override fun onDestroy() {
+        healthChallenge = null
         tunnel?.close()
         tunnel = null
         runCatching { server?.close() }
@@ -134,6 +137,8 @@ internal class ShareServerService : Service() {
         private const val NOTIFICATION_ID = 1078
         private val state = MutableStateFlow(STOPPED)
         val status = state.asStateFlow()
+        @Volatile var healthChallenge: String? = null
+            private set
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, ShareServerService::class.java))

@@ -5,7 +5,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 data class WebSharingActions(
     val openFile: (String) -> Unit,
     val openSettings: () -> Unit,
-    val copyFileLink: (String) -> Unit = openFile
+    val copyFileLink: (String) -> Unit = openFile,
+    val openManager: () -> Unit = openSettings,
+    val openHealth: () -> Unit = openSettings,
+    val openRestore: () -> Unit = openSettings
 )
 
 val LocalWebSharingActions = staticCompositionLocalOf<WebSharingActions?> { null }

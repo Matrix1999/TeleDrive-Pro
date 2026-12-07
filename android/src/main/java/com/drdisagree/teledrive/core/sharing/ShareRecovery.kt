@@ -49,21 +49,29 @@ internal class ShareRecovery(
         else commit(chatId, state, delta)
     }
 
-    suspend fun save(chatId: Long, file: DriveFile, expires: Long): ShareLink = mutex.withLock {
+    suspend fun save(chatId: Long, file: DriveFile, expires: Long, policy: ShareAccessPolicy? = null, replaceToken: Boolean = false): ShareLink = mutex.withLock {
         require(file.chatId == chatId && !file.isTrashed && file.hasRemoteCopy)
         val message = requireNotNull(file.messageId)
         val state = load(chatId)
         val existing = state.links.lastOrNull {
             !it.revoked && it.fileId == file.id && it.messageId == message
         }
+        val chosenPolicy = policy ?: existing?.policy ?: ShareAccessPolicy()
+        require(chosenPolicy.valid())
+        require(!chosenPolicy.passwordProtected || state.settings?.cloudflare == true) { "Password protection requires HTTPS sharing." }
+        val reuse = existing?.takeIf { !replaceToken && it.policy == chosenPolicy }
         val record = ShareRecoveryLink(
-            existing?.token ?: UUID.randomUUID().toString().replace("-", ""),
-            file.id, chatId, message, expires
+            reuse?.token ?: UUID.randomUUID().toString().replace("-", ""),
+            file.id, chatId, message, expires, policy = chosenPolicy, displayName = file.name
         )
         val superseded = state.links.filter { !it.revoked && it.fileId == file.id && it.token != record.token }
             .map { it.copy(revoked = true) }
-        commit(chatId, state, ShareRecoveryManifest(chatId = chatId, links = superseded + record))
-        ShareLink(record.token, record.fileId, record.chatId, record.messageId, record.expires)
+        val delta = ShareRecoveryManifest(version = if (chosenPolicy != ShareAccessPolicy() || state.version == 2) 2 else 1,
+            chatId = chatId, links = superseded + record)
+        publish(chatId, delta)
+        if (reuse == null) store.initializeQuota(record)
+        apply(chatId, mergeShareRecovery(state, delta))
+        requireNotNull(store.find(record.token))
     }
 
     suspend fun revoke(chatId: Long, file: DriveFile) = mutex.withLock {
@@ -72,8 +80,15 @@ internal class ShareRecovery(
         val records = state.links.filter { !it.revoked && it.fileId == file.id }
             .map { it.copy(revoked = true) }
         if (records.isNotEmpty()) {
-            commit(chatId, state, ShareRecoveryManifest(chatId = chatId, links = records))
+            commit(chatId, state, ShareRecoveryManifest(version = state.version, chatId = chatId, links = records))
         } else apply(chatId, state)
+    }
+
+    suspend fun revokeToken(chatId: Long, token: String) = mutex.withLock {
+        val state = load(chatId)
+        val record = state.links.firstOrNull { it.token == token && !it.revoked } ?: return@withLock
+        commit(chatId, state, ShareRecoveryManifest(version = state.version, chatId = chatId,
+            links = listOf(record.copy(revoked = true))))
     }
 
     private suspend fun checkDrive(chatId: Long) {

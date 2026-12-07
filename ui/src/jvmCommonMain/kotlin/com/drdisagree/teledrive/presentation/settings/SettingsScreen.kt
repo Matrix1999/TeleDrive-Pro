@@ -33,6 +33,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -52,6 +60,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     onOpenSection: (SettingsSectionType) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
     val lifted by rememberToolbarLift(scrollState)
 
@@ -80,6 +89,10 @@ fun SettingsScreen(
                 .verticalScroll(scrollState)
         ) {
             Spacer(Modifier.height(8.dp))
+            OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Search settings") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            Spacer(Modifier.height(8.dp))
+            fun matches(vararg terms: String) = query.isBlank() || terms.any { it.contains(query.trim(), ignoreCase = true) }
             val capabilities = LocalPlatformCapabilities.current
             val hiddenSections = buildSet {
                 if (!capabilities.supportsAutoBackup) add(SettingsSectionType.BACKUP)
@@ -87,16 +100,27 @@ fun SettingsScreen(
             }
             val sharing = LocalWebSharingActions.current
             val accounts = LocalAccountActions.current
+            val sectionLabels = SettingsSectionType.entries.map { Triple(it, stringResource(it.titleRes), stringResource(it.subtitleRes)) }
             SettingsGroup {
-                if (accounts != null) {
+                if (accounts != null && matches("account", "Telegram profile", "add", "switch")) {
                     add { SectionRow("Add account", "Link another Telegram account", Icons.Filled.PersonAdd, accounts.add) }
                     if (accounts.count > 1) {
                         add { SectionRow("Switch account", "${accounts.activeName} · ${accounts.count} accounts",
                             Icons.Filled.AccountCircle, accounts.switch) }
                     }
                 }
-                SettingsSectionType.entries.filterNot { it in hiddenSections }.forEach { section ->
+                sectionLabels.filterNot { it.first in hiddenSections }.forEach { (section, title, subtitle) ->
                     if (section == SettingsSectionType.ABOUT && sharing != null) {
+                        if (matches("shared links", "password expiry downloads QR revoke")) add {
+                            SectionRow("Shared links", "Manage active, expired and revoked links", Icons.Filled.Link, sharing.openManager)
+                        }
+                        if (matches("restore center", "download recovery category date folder")) add {
+                            SectionRow("Restore center", "Plan and restore backed-up files to your phone", Icons.Filled.CloudDownload, sharing.openRestore)
+                        }
+                        if (matches("backup health", "integrity verify diagnostics missing")) add {
+                            SectionRow("Backup health", "Check indexed Telegram files and parts", Icons.Filled.HealthAndSafety, sharing.openHealth)
+                        }
+                        if (matches("sharing server", "Cloudflare tunnel local network"))
                         add {
                             SectionRow(
                                 title = "Sharing server",
@@ -106,7 +130,7 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    add { SectionRow(section = section, onClick = { onOpenSection(section) }) }
+                    if (matches(title, subtitle)) add { SectionRow(section = section, onClick = { onOpenSection(section) }) }
                 }
             }
             Spacer(

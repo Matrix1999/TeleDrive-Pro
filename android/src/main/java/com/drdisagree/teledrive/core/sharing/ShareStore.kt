@@ -7,6 +7,8 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URI
 import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 
 internal class ShareStore(context: Context) {
     private val preferences = context.getSharedPreferences(ProfileRuntime.name("web_sharing"), Context.MODE_PRIVATE)
@@ -33,24 +35,51 @@ internal class ShareStore(context: Context) {
         val value = preferences.getString("link:$token", null) ?: return null
         val json = JSONObject(value)
         return ShareLink(token, json.getString("id"), json.getLong("chat"), json.getLong("message"),
-            json.getLong("expires"))
+            json.getLong("expires"), json.optBoolean("revoked"),
+            json.optString("policy").takeIf { it.isNotEmpty() }?.let { Json.decodeFromString<ShareAccessPolicy>(it) } ?: ShareAccessPolicy(),
+            json.optString("name").takeIf { it.isNotBlank() })
     }
 
     fun active(token: String): ShareLink? =
-        find(token)?.takeIf { it.chatId == activeChat && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
+        find(token)?.takeIf { it.chatId == activeChat && !it.revoked && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
+
+    fun list(chatId: Long): List<ShareLink> = preferences.all.keys
+        .filter { it.startsWith("link:") }.mapNotNull { find(it.removePrefix("link:")) }
+        .filter { it.chatId == chatId }
+
+    /** A quota is local to its original serving installation. A recovered quota
+     * with no counter fails closed until the owner creates a replacement link. */
+    fun remaining(link: ShareLink): Int? = synchronized(usageLock) {
+        if (link.policy.maxDownloads == 0) null
+        else if (!preferences.contains("usage:${link.token}")) 0
+        else (link.policy.maxDownloads - preferences.getInt("usage:${link.token}", 0)).coerceAtLeast(0)
+    }
+
+    fun initializeQuota(link: ShareRecoveryLink) = synchronized(usageLock) {
+        if (link.policy.maxDownloads > 0 && !preferences.contains("usage:${link.token}"))
+            check(preferences.edit().putInt("usage:${link.token}", 0).commit())
+    }
+
+    fun claimDownload(link: ShareLink): Boolean = synchronized(usageLock) {
+        val current = active(link.token) ?: return@synchronized false
+        if (current != link) return@synchronized false
+        if (current.policy.maxDownloads == 0) return@synchronized true
+        if ((remaining(current) ?: 0) <= 0) return@synchronized false
+        preferences.edit().putInt("usage:${link.token}", preferences.getInt("usage:${link.token}", 0) + 1).commit()
+    }
 
     /** Import the previous version's on-device links only into their own drive. */
     fun legacySnapshot(chatId: Long): ShareRecoveryManifest {
         val links = preferences.all.keys.filter { it.startsWith("link:") }
             .mapNotNull { find(it.removePrefix("link:")) }
             .filter { it.chatId == chatId }
-            .map { ShareRecoveryLink(it.token, it.fileId, it.chatId, it.messageId, it.expires) }
+            .map { ShareRecoveryLink(it.token, it.fileId, it.chatId, it.messageId, it.expires, it.revoked, it.policy, it.displayName) }
         val oldDomain = preferences.getString("domain", "").orEmpty()
         val oldCloudflare = preferences.getBoolean("cloudflare", false)
         // Legacy settings were global. Migrate them once into the selected drive.
         val config = if (activeChat == 0L && (oldDomain.isNotBlank() || oldCloudflare))
             ShareRecoverySettings(oldCloudflare, oldDomain) else null
-        return ShareRecoveryManifest(chatId = chatId, settings = config, links = links)
+        return ShareRecoveryManifest(version = if (links.any { it.policy != ShareAccessPolicy() }) 2 else 1, chatId = chatId, settings = config, links = links)
     }
 
     @Synchronized
@@ -64,11 +93,13 @@ internal class ShareStore(context: Context) {
             if (preferences.getString("file:${link.fileId}", null) == link.token)
                 edit.remove("file:${link.fileId}")
         }
-        for (record in state.links.filterNot { it.revoked }) {
+        for (record in state.links) {
             val value = JSONObject().put("id", record.fileId).put("chat", record.chatId)
                 .put("message", record.messageId).put("expires", record.expires)
+                .put("revoked", record.revoked).put("policy", Json.encodeToString(record.policy))
+                .put("name", record.displayName.orEmpty())
             edit.putString("link:${record.token}", value.toString())
-                .putString("file:${record.fileId}", record.token)
+            if (!record.revoked) edit.putString("file:${record.fileId}", record.token)
         }
         val config = state.settings ?: ShareRecoverySettings(false, "")
         check(edit.putLong("active_chat", chatId)
@@ -78,6 +109,7 @@ internal class ShareStore(context: Context) {
     }
 
     companion object {
+        private val usageLock = Any()
         const val PORT = 8787
 
         fun normalizeDomain(value: String): String? = runCatching {
@@ -97,8 +129,11 @@ internal data class ShareLink(
     val fileId: String,
     val chatId: Long,
     val messageId: Long,
-    val expires: Long
+    val expires: Long,
+    val revoked: Boolean = false,
+    val policy: ShareAccessPolicy = ShareAccessPolicy(),
+    val displayName: String? = null
 ) {
     fun matches(file: DriveFile): Boolean =
-        file.chatId == chatId && file.messageId == messageId && !file.isTrashed
+        !revoked && file.chatId == chatId && file.messageId == messageId && !file.isTrashed
 }

@@ -57,6 +57,7 @@ data class UserPreferences(
     val failureNotifications: Boolean = true,
 
     val transferConcurrency: Int = 4,
+    val adaptiveTransfers: Boolean = true,
     val transferRetryCount: Int = 3,
     val allowMeteredTransfers: Boolean = true,
     val debugLogging: Boolean = false,

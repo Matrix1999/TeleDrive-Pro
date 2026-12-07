@@ -49,7 +49,7 @@ transfers and the entire UI layer, and all of them browse the same drive.
 - **Android browser sharing**: share backed-up files by LAN or a configured Cloudflare domain, with previews, downloads, expiry controls, and revocation
 - **Android contacts backup**: export contacts to a vCard file and upload it to the selected private drive on demand
 - **Custom backup folders**: browse for additional folders during Android setup or in Backup settings. TeleDrive scans selected folders recursively
-- **Drive setup**: reuse an existing Telegram drive, create one automatically when none is found, or choose **Create a new drive** after a failed lookup
+- **Drive setup**: reuse an existing Telegram drive via concurrent discovery; explicitly create a new drive only after a completed empty lookup
 
 - **Automatic backup**: chosen folders upload on their own, with schedules and exclusion patterns, plus Wi-Fi and charging rules on Android
 - **No file size limit**: a 20 GB video is one file in the app, whatever Telegram caps a message at
@@ -456,3 +456,13 @@ TDLib is BSL-1.0. The prebuilt Android wrapper (`tdlibx/td`) is Apache-2.0.
 <div align="center">
 <sub>TeleDrive is an independent project, not affiliated with or endorsed by Telegram.</sub>
 </div>
+
+## TeleDrive Pro 1.9: cloud management
+
+- **Settings → Shared links** lists active, expired, revoked, unavailable and quota-exhausted links for the selected drive. Search, edit, copy, display a QR code or revoke a link without deleting its file.
+- File sharing accepts a custom local expiry date/time and an optional password (Cloudflare HTTPS only, username `teledrive`). Password verifiers use salted PBKDF2; plaintext passwords are not stored. Changing access rules creates a new random URL and revokes the previous token. Never use an older sharing host after creating protected links; protected records use the version-2 journal format and older clients cannot recover that format safely.
+- Optional limits count **full GET download starts**, not completed downloads or unique people. HEAD requests do not count. Ranges, streaming and download resume are disabled on limited links; a failed download can still consume a start. Allowances persist on the original host. A replacement phone cannot safely infer the remaining count, so recovered limited links fail closed until the owner creates a replacement URL. Run only one sharing host per drive. Passwords are not included in QR codes or copied URLs.
+- **Settings → Backup health** checks indexed Telegram message identities, sizes and multipart coverage. It is a read-only metadata scan, not an end-to-end content hash verification; unavailable requests are not evidence that a message was deleted.
+- **Settings → Restore center** filters the active cloud index by folder tree, category and modification date, estimates required/available space and queues downloads into Android Downloads/TeleDrive. Optional local SHA-256 matching skips verified identical originals. Existing files are preserved; use Transfers for actual progress.
+- **Settings → Advanced → Adaptive transfer engine** adjusts the configured parallel slot ceiling for metered networks, CPU count and JVM memory headroom. Telegram retry-after delays gate new transfer attempts; this does not measure actual bandwidth or temperature.
+- **Sharing server → Test public HTTPS route** checks a random per-server challenge through the configured hostname to confirm it reaches this phone's origin. It does not download a shared file.
