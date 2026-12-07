@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.data.repository
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
@@ -24,7 +25,7 @@ class AndroidLocalDataWiper(
             .onFailure { SafeLog.w(TAG, "Database clear failed during wipe", it) }
 
         for (name in APP_DIRECTORIES) {
-            runCatching { File(context.filesDir, name).deleteRecursively() }
+            runCatching { File(ProfileRuntime.files(context), name).deleteRecursively() }
         }
         SafeLog.d(TAG, "Local drive data cleared")
     }

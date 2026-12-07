@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.files
 
+import com.drdisagree.teledrive.core.accounts.belongsToActiveProfile
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -20,6 +21,7 @@ class FreeUpSpaceWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (!belongsToActiveProfile()) return Result.success()
         appNotifications.createChannels()
         runCatching { setForeground(foregroundInfo()) }
         while (!isStopped) {

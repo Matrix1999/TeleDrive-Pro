@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.belongsToActiveProfile
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -16,6 +17,7 @@ class TrashCleanupWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (!belongsToActiveProfile()) return Result.success()
         val days = settingsRepository.preferences.first().trashAutoClearDays
         if (days <= 0) return Result.success()
         return when (trashRepository.clearExpired(days)) {

@@ -1,12 +1,13 @@
 package com.drdisagree.teledrive.data.local.database
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import androidx.room.Room
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val databaseModule = module {
     single {
-        Room.databaseBuilder(androidContext(), TeleDriveDatabase::class.java, TeleDriveDatabase.NAME)
+        Room.databaseBuilder(androidContext(), TeleDriveDatabase::class.java, ProfileRuntime.name(TeleDriveDatabase.NAME))
             .addMigrations(
                 MIGRATION_1_2,
                 MIGRATION_2_3,

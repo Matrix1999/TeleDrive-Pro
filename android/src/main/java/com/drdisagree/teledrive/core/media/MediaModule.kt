@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.core.media
 
 import androidx.media3.common.util.UnstableApi
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import coil3.ImageLoader
 import coil3.key.Keyer
 import coil3.request.Options
@@ -17,7 +18,7 @@ val mediaModule = module {
         ImageLoader.Builder(androidContext())
             .components {
                 add(ThumbnailFetcherFactory(get<ThumbnailStore>()))
-                add(Keyer<ThumbnailModel> { data, _: Options -> thumbnailCacheKey(data.fileId) })
+                add(Keyer<ThumbnailModel> { data, _: Options -> ProfileRuntime.name(thumbnailCacheKey(data.fileId)) })
             }
             .crossfade(true)
             .build()

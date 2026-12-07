@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.sharing
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
@@ -145,7 +146,7 @@ internal class ShareRecovery(
     private suspend fun publish(chatId: Long, manifest: ShareRecoveryManifest) {
         checkDrive(chatId)
         val key = contentKey()
-        val staging = File.createTempFile("share-recovery-", ".bin", context.cacheDir)
+        val staging = File.createTempFile("share-recovery-", ".bin", ProfileRuntime.cache(context))
         try {
             staging.writeBytes(codec.encode(key, manifest))
             var completed = false

@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation
 
 import com.drdisagree.teledrive.presentation.sharing.ProvideWebSharing
+import com.drdisagree.teledrive.presentation.accounts.ProvideAccounts
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -118,6 +120,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (ProfileRuntime.switching) { finish(); return }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -127,12 +130,14 @@ class MainActivity : FragmentActivity() {
         setContent {
             ProvideTvFocus {
                 ProvidePlatformActions {
-                    ProvideWebSharing {
+                    ProvideAccounts {
+                      ProvideWebSharing {
                         TeleDriveApp(
                             pendingShare = pendingShare,
                             notificationDestination = destination.collectAsStateWithLifecycle().value,
                             onDestinationHandled = { destination.value = null }
                         )
+                      }
                     }
                 }
             }

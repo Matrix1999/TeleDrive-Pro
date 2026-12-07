@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.platform
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.app.Activity
 import android.os.Environment
 import androidx.activity.compose.LocalActivity
@@ -92,7 +93,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
             imageCallback.fire(PickResult.Canceled)
         } else {
             thread {
-                val copy = File(context.cacheDir, "$PICKED_IMAGES_DIR/${System.currentTimeMillis()}")
+                val copy = File(ProfileRuntime.cache(context), "$PICKED_IMAGES_DIR/${System.currentTimeMillis()}")
                 val copied = runCatching {
                     copy.parentFile?.mkdirs()
                     context.contentResolver.openInputStream(uri)?.use { input ->

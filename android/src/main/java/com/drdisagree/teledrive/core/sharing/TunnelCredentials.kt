@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.sharing
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import android.util.AtomicFile
 import com.drdisagree.teledrive.core.crypto.CredentialCipher
@@ -8,7 +9,7 @@ import java.security.MessageDigest
 
 /** Device-only, drive/hostname-scoped credentials. Never part of the Telegram journal. */
 internal class TunnelCredentials(context: Context, private val cipher: CredentialCipher) {
-    private val directory = File(context.noBackupFilesDir, "tunnel_credentials")
+    private val directory = File(ProfileRuntime.noBackup(context), "tunnel_credentials")
 
     private fun file(chatId: Long, domain: String): AtomicFile {
         require(chatId != 0L && ShareStore.normalizeDomain(domain) == domain)

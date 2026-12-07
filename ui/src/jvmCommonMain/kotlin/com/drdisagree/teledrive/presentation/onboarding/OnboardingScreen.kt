@@ -120,6 +120,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalSystemScreens
 import com.drdisagree.teledrive.presentation.platform.LocalTelegramLinkOpener
 import com.drdisagree.teledrive.presentation.platform.LocalContactsBackup
+import com.drdisagree.teledrive.presentation.platform.LocalAccountActions
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFolderPicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
@@ -244,6 +245,12 @@ fun OnboardingScreen(
                 .padding(top = padding.calculateTopPadding())
                 .imePadding()
         ) {
+            val accounts = LocalAccountActions.current
+            if (accounts != null && accounts.count > 1) {
+                TextButton(onClick = accounts.switch, modifier = Modifier.align(Alignment.End).padding(end = PAGE_PADDING)) {
+                    Text("Switch account")
+                }
+            }
             Spacer(Modifier.height(20.dp))
             StepHeader(
                 step = state.step,

@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.forProfile
+import com.drdisagree.teledrive.core.accounts.profileWorkName
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -12,7 +15,8 @@ class WorkBackupResumeScheduler(
 ) : BackupResumeScheduler {
 
     override fun resumeWhen(chargingOnly: Boolean, wifiOnly: Boolean) {
-        val request = OneTimeWorkRequestBuilder<BackupResumeWorker>()
+        if (ProfileRuntime.switching) return
+        val request = OneTimeWorkRequestBuilder<BackupResumeWorker>().forProfile()
             .setConstraints(
                 Constraints.Builder()
                     .setRequiresCharging(chargingOnly)
@@ -23,7 +27,7 @@ class WorkBackupResumeScheduler(
             )
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            BackupResumeWorker.UNIQUE_NAME,
+            profileWorkName(BackupResumeWorker.UNIQUE_NAME),
             ExistingWorkPolicy.REPLACE,
             request
         )

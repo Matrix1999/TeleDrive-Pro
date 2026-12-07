@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 
 /**
  * The WorkManager trigger covers the background but the system can hold it for minutes; this
@@ -47,6 +48,11 @@ class MediaStoreWatcher(
                 context.contentResolver.registerContentObserver(collection, true, observer)
             }
         }.onFailure { SafeLog.w(TAG, "Could not watch MediaStore", it) }
+    }
+
+    fun stop() {
+        runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        scope.cancel()
     }
 
     private suspend fun scanIfEnabled() {

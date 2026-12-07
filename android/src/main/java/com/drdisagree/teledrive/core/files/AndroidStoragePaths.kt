@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.files
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import android.os.Environment
 import java.io.File
@@ -9,13 +10,13 @@ class AndroidStoragePaths(
 ) : AppStoragePaths {
 
     override val filesDir: File
-        get() = context.filesDir
+        get() = ProfileRuntime.files(context)
 
     override val cacheDir: File
-        get() = context.cacheDir
+        get() = ProfileRuntime.cache(context)
 
     override val externalCacheDir: File?
-        get() = context.externalCacheDir
+        get() = ProfileRuntime.externalCache(context)
 
     override val externalStorageRoot: File?
         get() = Environment.getExternalStorageDirectory()

@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.belongsToActiveProfile
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -14,6 +15,7 @@ class BackupResumeWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (!belongsToActiveProfile()) return Result.success()
         transferScheduler.kick(settingsRepository.preferences.first().allowMeteredTransfers)
         return Result.success()
     }

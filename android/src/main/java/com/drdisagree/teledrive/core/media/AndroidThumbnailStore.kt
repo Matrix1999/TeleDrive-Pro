@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.media
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -67,7 +68,7 @@ class AndroidThumbnailStore(
 
     override suspend fun uploadThumbnailFile(fileId: String): File? {
         val bytes = thumbnailBytes(fileId) ?: return null
-        val dir = File(context.cacheDir, "upload-thumbs").apply { mkdirs() }
+        val dir = File(ProfileRuntime.cache(context), "upload-thumbs").apply { mkdirs() }
         val target = File(dir, "$fileId.jpg")
         return runCatching {
             if (!target.exists() || !target.readBytes().contentEquals(bytes)) {
@@ -163,7 +164,7 @@ class AndroidThumbnailStore(
             streamCrypto.encryptBytes(thumbnailKey(), jpegBytes)
         } else jpegBytes
 
-        val dir = File(context.cacheDir, "thumbnails").apply { mkdirs() }
+        val dir = File(ProfileRuntime.cache(context), "thumbnails").apply { mkdirs() }
         val target = File(dir, "$fileId.thumb")
         runCatching { target.writeBytes(stored) }.onFailure { return jpegBytes }
 

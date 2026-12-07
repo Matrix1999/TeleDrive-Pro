@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.core.publish
 
+import com.drdisagree.teledrive.core.accounts.forProfile
+import com.drdisagree.teledrive.core.accounts.profileWorkName
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -16,8 +19,9 @@ class WorkPublishScheduler(
 
     /** Appends rather than keeps, so a row marked during a drain still gets a pass. */
     override fun kick() {
+        if (ProfileRuntime.switching) return
         val workManager = WorkManager.getInstance(context)
-        val existing = workManager.getWorkInfosForUniqueWork(PublishOutboxWorker.UNIQUE_NAME)
+        val existing = workManager.getWorkInfosForUniqueWork(profileWorkName(PublishOutboxWorker.UNIQUE_NAME))
         existing.addListener(
             {
                 val running = runCatching { existing.get() }
@@ -25,7 +29,7 @@ class WorkPublishScheduler(
                     .orEmpty()
                     .any { it.state == WorkInfo.State.RUNNING }
                 workManager.enqueueUniqueWork(
-                    PublishOutboxWorker.UNIQUE_NAME,
+                    profileWorkName(PublishOutboxWorker.UNIQUE_NAME),
                     if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                     request()
                 )
@@ -34,7 +38,7 @@ class WorkPublishScheduler(
         )
     }
 
-    private fun request() = OneTimeWorkRequestBuilder<PublishOutboxWorker>()
+    private fun request() = OneTimeWorkRequestBuilder<PublishOutboxWorker>().forProfile()
         .setConstraints(
             Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)

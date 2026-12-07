@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.forProfile
+import com.drdisagree.teledrive.core.accounts.profileWorkName
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -15,15 +18,16 @@ class WorkMaintenanceScheduler(
 ) : MaintenanceScheduler {
 
     override fun scheduleUpdateCheck(enabled: Boolean) {
+        if (ProfileRuntime.switching) return
         val workManager = WorkManager.getInstance(context)
         if (!enabled) {
-            workManager.cancelUniqueWork(UpdateCheckWorker.UNIQUE_NAME)
+            workManager.cancelUniqueWork(profileWorkName(UpdateCheckWorker.UNIQUE_NAME))
             return
         }
         workManager.enqueueUniquePeriodicWork(
-            UpdateCheckWorker.UNIQUE_NAME,
+            profileWorkName(UpdateCheckWorker.UNIQUE_NAME),
             ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<UpdateCheckWorker>(1, TimeUnit.DAYS)
+            PeriodicWorkRequestBuilder<UpdateCheckWorker>(1, TimeUnit.DAYS).forProfile()
                 .setConstraints(
                     Constraints.Builder()
                         .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -41,6 +45,7 @@ class WorkMaintenanceScheduler(
         instantBackup: Boolean,
         updateChecks: Boolean
     ) {
+        if (ProfileRuntime.switching) return
         val workManager = WorkManager.getInstance(context)
 
         if (backupEnabled && instantBackup) {
@@ -51,15 +56,15 @@ class WorkMaintenanceScheduler(
 
         if (backupEnabled) {
             workManager.enqueueUniquePeriodicWork(
-                MediaSweepWorker.UNIQUE_NAME,
+                profileWorkName(MediaSweepWorker.UNIQUE_NAME),
                 ExistingPeriodicWorkPolicy.UPDATE,
                 PeriodicWorkRequestBuilder<MediaSweepWorker>(
                     SWEEP_INTERVAL_MINUTES,
                     TimeUnit.MINUTES
-                ).build()
+                ).forProfile().build()
             )
         } else {
-            workManager.cancelUniqueWork(MediaSweepWorker.UNIQUE_NAME)
+            workManager.cancelUniqueWork(profileWorkName(MediaSweepWorker.UNIQUE_NAME))
         }
 
         if (backupEnabled) {
@@ -72,28 +77,28 @@ class WorkMaintenanceScheduler(
                 .setRequiresBatteryNotLow(true)
                 .build()
             workManager.enqueueUniquePeriodicWork(
-                ScheduledBackupWorker.UNIQUE_NAME,
+                profileWorkName(ScheduledBackupWorker.UNIQUE_NAME),
                 ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<ScheduledBackupWorker>(interval, TimeUnit.HOURS)
+                PeriodicWorkRequestBuilder<ScheduledBackupWorker>(interval, TimeUnit.HOURS).forProfile()
                     .setConstraints(constraints)
                     .build()
             )
         } else {
-            workManager.cancelUniqueWork(ScheduledBackupWorker.UNIQUE_NAME)
+            workManager.cancelUniqueWork(profileWorkName(ScheduledBackupWorker.UNIQUE_NAME))
         }
 
         scheduleUpdateCheck(updateChecks)
 
         workManager.enqueueUniquePeriodicWork(
-            TrashCleanupWorker.UNIQUE_NAME,
+            profileWorkName(TrashCleanupWorker.UNIQUE_NAME),
             ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<TrashCleanupWorker>(1, TimeUnit.DAYS).build()
+            PeriodicWorkRequestBuilder<TrashCleanupWorker>(1, TimeUnit.DAYS).forProfile().build()
         )
 
         workManager.enqueueUniquePeriodicWork(
-            CacheCleanupWorker.UNIQUE_NAME,
+            profileWorkName(CacheCleanupWorker.UNIQUE_NAME),
             ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<CacheCleanupWorker>(1, TimeUnit.DAYS).build()
+            PeriodicWorkRequestBuilder<CacheCleanupWorker>(1, TimeUnit.DAYS).forProfile().build()
         )
     }
 

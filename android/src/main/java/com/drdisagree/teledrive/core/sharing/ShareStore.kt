@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.sharing
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import com.drdisagree.teledrive.domain.model.DriveFile
 import java.net.Inet4Address
@@ -8,7 +9,7 @@ import java.net.URI
 import org.json.JSONObject
 
 internal class ShareStore(context: Context) {
-    private val preferences = context.getSharedPreferences("web_sharing", Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences(ProfileRuntime.name("web_sharing"), Context.MODE_PRIVATE)
 
     val activeChat: Long get() = preferences.getLong("active_chat", 0L)
     val domain: String get() = preferences.getString("domain:$activeChat", "").orEmpty()

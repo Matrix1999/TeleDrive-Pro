@@ -216,6 +216,20 @@ the `PATH`, or pass `-Plinuxdeploy=/path/to/linuxdeploy` and
 support, since the bundled libraries set the minimum glibc; release builds use
 Ubuntu 22.04.
 
+## Multiple Telegram accounts (Android)
+
+In Settings, select **Add account** to start a separate onboarding flow with
+its own Telegram API credentials, login and drive. Once more than one profile
+exists, **Switch account** lists the saved profiles and opens the selected
+account without logging out. Incomplete setup can also switch back from the
+onboarding screen. Existing installations keep their original profile data.
+Profiles use separate local databases, preferences, Telegram sessions, wrapped
+keys, transfer records and sharing credentials. There is no fixed profile count.
+Switching briefly restarts the app to rebuild its single-session graph.
+Only the active account's background work and sharing server run; switching
+pauses the former account's work and stops its sharing service. When returning
+to an account, its persisted transfer queue resumes subject to its settings.
+
 ## Share files from Android
 
 Open **Settings → Sharing server → Cloudflare setup guide** for the illustrated

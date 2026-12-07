@@ -1,6 +1,24 @@
 package com.drdisagree.teledrive
 
 import android.app.Application
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Process
+import androidx.work.WorkManager
+import com.drdisagree.teledrive.core.accounts.AccountProfiles
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
+import com.drdisagree.teledrive.core.media.LocalStreamServer
+import com.drdisagree.teledrive.core.media.StreamingService
+import com.drdisagree.teledrive.core.sharing.ShareServerService
+import com.drdisagree.teledrive.core.telegram.TdLibTelegramClient
+import com.drdisagree.teledrive.core.transfer.MediaTriggerScheduler
+import com.drdisagree.teledrive.presentation.accounts.AccountSwitchActivity
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.TimeUnit
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -55,10 +73,42 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val mediaTriggerScheduler: MediaTriggerScheduler by inject()
+    private val telegramClient: TdLibTelegramClient by inject()
+    private val streamServer: LocalStreamServer by inject()
+
+    internal suspend fun switchAccount(activity: Activity, target: String) = withContext(NonCancellable) {
+        val registry = AccountProfiles(this)
+        require(registry.read().accounts.any { it.id == target })
+        check(!ProfileRuntime.switching)
+        ProfileRuntime.beginSwitch()
+        applicationScope.cancel()
+        mediaStoreWatcher.stop()
+        mediaTriggerScheduler.cancel()
+        ShareServerService.stop(this)
+        stopService(Intent(this, StreamingService::class.java))
+        streamServer.stopAll()
+        withTimeoutOrNull(5_000) { ShareServerService.status.first { it != ShareServerService.RUNNING } }
+        withContext(Dispatchers.IO) {
+            // Cancelling WorkManager preserves Room queue records; startup requeues interrupted rows.
+            runCatching { WorkManager.getInstance(this@TeleDriveApplication).cancelAllWork().result.get(8, TimeUnit.SECONDS) }
+            runCatching { telegramClient.closeForAccountSwitch() }
+            registry.select(target)
+        }
+        getSystemService(NotificationManager::class.java).cancelAll()
+        activity.startActivity(Intent(activity, AccountSwitchActivity::class.java).apply {
+            putExtra(AccountSwitchActivity.EXTRA_PROFILE, target)
+            putExtra(AccountSwitchActivity.EXTRA_PID, Process.myPid())
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        })
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader
 
     override fun onCreate() {
         super.onCreate()
+        if (ProfileRuntime.isHelperProcess(this)) return
+        ProfileRuntime.initialize(this)
         SafeLog.verbose = BuildConfig.DEBUG
         startKoin {
             androidContext(this@TeleDriveApplication)

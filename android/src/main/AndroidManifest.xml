@@ -82,6 +82,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".presentation.accounts.AccountSwitchActivity"
+            android:process=":account_switch"
+            android:taskAffinity="${applicationId}.account_switch"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+
         <receiver
             android:name=".core.common.BootCompletedReceiver"
             android:exported="false">

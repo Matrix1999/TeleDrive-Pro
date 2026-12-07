@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.forProfile
+import com.drdisagree.teledrive.core.accounts.profileWorkName
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.app.job.JobParameters
 import android.app.job.JobService
 import androidx.work.ExistingWorkPolicy
@@ -17,13 +20,14 @@ class MediaTriggerService : JobService() {
     private val mediaTriggerScheduler: MediaTriggerScheduler by inject()
 
     override fun onStartJob(params: JobParameters?): Boolean {
+        if (ProfileRuntime.switching) return false
         SafeLog.d(TAG, "Media change reported")
         mediaTriggerScheduler.schedule()
 
         WorkManager.getInstance(applicationContext).enqueueUniqueWork(
-            MediaWatchWorker.UNIQUE_NAME,
+            profileWorkName(MediaWatchWorker.UNIQUE_NAME),
             ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<MediaWatchWorker>().build()
+            OneTimeWorkRequestBuilder<MediaWatchWorker>().forProfile().build()
         )
         return false
     }

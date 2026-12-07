@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.update
 
+import com.drdisagree.teledrive.core.accounts.belongsToActiveProfile
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -21,6 +22,7 @@ class UpdateCheckWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (!belongsToActiveProfile()) return Result.success()
         val prefs = settingsRepository.preferences.first()
         if (!prefs.onboardingComplete || !prefs.updateCheckEnabled) return Result.success()
 

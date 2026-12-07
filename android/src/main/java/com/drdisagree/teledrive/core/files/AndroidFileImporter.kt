@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.files
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
@@ -40,7 +41,7 @@ class AndroidFileImporter(
             return null
         }
         val displayName = FileNameUtils.sanitize(metadata.first)
-        val targetDir = File(context.filesDir, IMPORT_DIR).apply { mkdirs() }
+        val targetDir = File(ProfileRuntime.files(context), IMPORT_DIR).apply { mkdirs() }
 
         val staged = File(targetDir, displayName)
         if (staged.isFile && staged.length() == metadata.second && metadata.second > 0) {
@@ -74,10 +75,10 @@ class AndroidFileImporter(
         expandDirectory(reference) ?: listOf(ImportSource(reference, ""))
 
     override fun isStaged(path: String): Boolean =
-        File(path).parentFile == File(context.filesDir, IMPORT_DIR)
+        File(path).parentFile == File(ProfileRuntime.files(context), IMPORT_DIR)
 
     override fun sweepOrphans(referencedPaths: Set<String>) {
-        val staged = File(context.filesDir, IMPORT_DIR).listFiles() ?: return
+        val staged = File(ProfileRuntime.files(context), IMPORT_DIR).listFiles() ?: return
         staged.filter { it.isFile && it.absolutePath !in referencedPaths }
             .forEach { orphan ->
                 SafeLog.d(TAG, "Dropping an orphaned import of ${orphan.length()} bytes")

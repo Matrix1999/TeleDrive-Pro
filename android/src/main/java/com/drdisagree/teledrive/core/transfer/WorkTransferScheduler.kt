@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.forProfile
+import com.drdisagree.teledrive.core.accounts.profileWorkName
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -18,8 +21,9 @@ class WorkTransferScheduler(
      * work would keep waiting after mobile data is allowed.
      */
     override fun kick(allowMetered: Boolean) {
+        if (ProfileRuntime.switching) return
         val workManager = WorkManager.getInstance(context)
-        val pending = workManager.getWorkInfosForUniqueWork(TransferQueueWorker.UNIQUE_NAME)
+        val pending = workManager.getWorkInfosForUniqueWork(profileWorkName(TransferQueueWorker.UNIQUE_NAME))
         pending.addListener(
             {
                 val states = runCatching { pending.get() }
@@ -41,6 +45,7 @@ class WorkTransferScheduler(
     }
 
     override fun rekick(allowMetered: Boolean) {
+        if (ProfileRuntime.switching) return
         enqueue(allowMetered, ExistingWorkPolicy.REPLACE, expedited = false)
     }
 
@@ -49,7 +54,7 @@ class WorkTransferScheduler(
         policy: ExistingWorkPolicy,
         expedited: Boolean
     ) {
-        val request = OneTimeWorkRequestBuilder<TransferQueueWorker>()
+        val request = OneTimeWorkRequestBuilder<TransferQueueWorker>().forProfile()
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(
@@ -65,7 +70,7 @@ class WorkTransferScheduler(
             }
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            TransferQueueWorker.UNIQUE_NAME,
+            profileWorkName(TransferQueueWorker.UNIQUE_NAME),
             policy,
             request
         )

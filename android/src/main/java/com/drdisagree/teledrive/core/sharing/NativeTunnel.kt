@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.sharing
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -42,14 +43,14 @@ internal class NativeTunnel(private val context: Context) : AutoCloseable {
             try {
                 TunnelConsole.status("Connecting")
                 TunnelConsole.log("Starting native Cloudflare connector.")
-                val home = File(context.noBackupFilesDir, "cloudflared").apply { mkdirs() }
+                val home = File(ProfileRuntime.noBackup(context), "cloudflared").apply { mkdirs() }
                 val builder = ProcessBuilder(executable.absolutePath, "tunnel", "--no-autoupdate",
                     "--loglevel", "info", "run").directory(home).redirectErrorStream(true)
                 builder.environment().apply {
                     remove("TUNNEL_TOKEN_FILE")
                     put("TUNNEL_TOKEN", token)
                     put("HOME", home.absolutePath)
-                    put("TMPDIR", context.cacheDir.absolutePath)
+                    put("TMPDIR", ProfileRuntime.cache(context).absolutePath)
                     put("PATH", "/system/bin:/system/xbin")
                 }
                 synchronized(lock) {

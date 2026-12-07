@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.transfer
 
+import com.drdisagree.teledrive.core.accounts.belongsToActiveProfile
 import android.app.Notification
 import android.content.Context
 import android.content.pm.ServiceInfo
@@ -35,6 +36,7 @@ class TransferQueueWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (!belongsToActiveProfile()) return Result.success()
         if (!drainer.hasRunnableWork()) return Result.success()
         if (!telegramSession.ensureReady()) return Result.retry()
         appNotifications.createChannels()

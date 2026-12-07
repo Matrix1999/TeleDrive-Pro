@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.telegram
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -219,7 +220,7 @@ class TdLibTelegramClient(
             _authState.value = TelegramAuthState.Failed("Telegram client did not start")
             return
         }
-        val base = File(context.filesDir, "tdlib")
+        val base = File(ProfileRuntime.files(context), "tdlib")
         val parameters = TdApi.SetTdlibParameters().apply {
             useTestDc = false
             databaseDirectory = File(base, "db").absolutePath
@@ -327,7 +328,7 @@ class TdLibTelegramClient(
             client = null
             parametersReady = false
         }
-        File(context.filesDir, "tdlib").deleteRecursively()
+        File(ProfileRuntime.files(context), "tdlib").deleteRecursively()
         start(current)
     }
 
@@ -355,6 +356,14 @@ class TdLibTelegramClient(
      * Signing out is local: a client that never started or a silent server must not leave the
      * account stuck.
      */
+    internal suspend fun closeForAccountSwitch() {
+        if (client == null) return
+        withTimeoutOrNull(CLOSE_WAIT_LIMIT_MS.milliseconds) {
+            runCatching { send(TdApi.Close()) }
+            _authState.first { it == TelegramAuthState.Closed }
+        }
+    }
+
     override suspend fun logout() {
         signingOut = true
         runCatching { send(TdApi.LogOut()) }
@@ -368,7 +377,7 @@ class TdLibTelegramClient(
             credentials = null
             _authState.value = TelegramAuthState.Closed
         }
-        File(context.filesDir, "tdlib").deleteRecursively()
+        File(ProfileRuntime.files(context), "tdlib").deleteRecursively()
     }
 
     override suspend fun getCurrentUser(): TelegramUser {
@@ -1117,7 +1126,7 @@ class TdLibTelegramClient(
 
     override suspend fun clearDownloadedFiles() {
         if (client == null) {
-            File(File(context.filesDir, "tdlib"), "files").deleteRecursively()
+            File(File(ProfileRuntime.files(context), "tdlib"), "files").deleteRecursively()
             return
         }
         send(TdApi.OptimizeStorage(0, 0, 0, 0, null, null, null, false, 0))

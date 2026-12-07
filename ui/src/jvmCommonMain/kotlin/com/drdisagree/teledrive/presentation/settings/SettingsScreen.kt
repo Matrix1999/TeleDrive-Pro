@@ -1,6 +1,9 @@
 package com.drdisagree.teledrive.presentation.settings
 
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.AccountCircle
+import com.drdisagree.teledrive.presentation.platform.LocalAccountActions
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
 import androidx.compose.foundation.background
@@ -83,7 +86,15 @@ fun SettingsScreen(
                 if (!capabilities.requiresPermissions) add(SettingsSectionType.PERMISSIONS)
             }
             val sharing = LocalWebSharingActions.current
+            val accounts = LocalAccountActions.current
             SettingsGroup {
+                if (accounts != null) {
+                    add { SectionRow("Add account", "Link another Telegram account", Icons.Filled.PersonAdd, accounts.add) }
+                    if (accounts.count > 1) {
+                        add { SectionRow("Switch account", "${accounts.activeName} · ${accounts.count} accounts",
+                            Icons.Filled.AccountCircle, accounts.switch) }
+                    }
+                }
                 SettingsSectionType.entries.filterNot { it in hiddenSections }.forEach { section ->
                     if (section == SettingsSectionType.ABOUT && sharing != null) {
                         add {

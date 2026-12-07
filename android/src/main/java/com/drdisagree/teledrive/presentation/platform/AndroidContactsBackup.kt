@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.platform
 
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.Manifest
 import android.content.ContentResolver
 import android.content.pm.PackageManager
@@ -54,7 +55,7 @@ internal fun AndroidContactsBackup() {
                     if (settings.preferences.first().storageChatId == null) {
                         return@withContext "Select a drive before backing up contacts."
                     }
-                    val directory = File(context.filesDir, "contacts-backups").apply { mkdirs() }
+                    val directory = File(ProfileRuntime.files(context), "contacts-backups").apply { mkdirs() }
                     val export = File.createTempFile("contacts-", ".vcf", directory)
                     var registered = false
                     try {
