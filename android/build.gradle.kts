@@ -22,13 +22,18 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val arm64Only = providers.gradleProperty("androidArm64Only").orNull.toBoolean()
     val splitAbis = providers.gradleProperty("splitAbis").orNull?.toBoolean() ?: true
     splits {
         abi {
-            isEnable = splitAbis
+            isEnable = splitAbis || arm64Only
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-            isUniversalApk = splitAbis
+            if (arm64Only) {
+                include("arm64-v8a")
+            } else {
+                include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            }
+            isUniversalApk = splitAbis && !arm64Only
         }
     }
 
