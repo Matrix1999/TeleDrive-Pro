@@ -20,6 +20,7 @@ internal class FakeTelegram : TelegramClient by unused() {
     val editedCaptions = mutableMapOf<Long, String>()
     val uploads = mutableListOf<Pair<String, String>>()
     val deletedMessages = mutableListOf<Long>()
+    var onDelete: suspend (List<Long>) -> Unit = {}
     var failDownloads = false
     val changes = MutableSharedFlow<MessageChange>(extraBufferCapacity = 1_000)
     var openedChats = 0
@@ -130,6 +131,7 @@ internal class FakeTelegram : TelegramClient by unused() {
     }
 
     override suspend fun deleteMessages(chatId: Long, messageIds: List<Long>) {
+        onDelete(messageIds)
         deletedMessages += messageIds
         storedFiles.keys.removeAll { it.messageId in messageIds }
     }

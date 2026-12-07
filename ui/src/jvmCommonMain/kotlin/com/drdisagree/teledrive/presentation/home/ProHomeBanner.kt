@@ -15,7 +15,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.material.icons.filled.Storage
+import com.drdisagree.teledrive.presentation.components.DatabaseIcon
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,7 +47,7 @@ internal fun ProHomeBanner(
             border=BorderStroke(1.dp,colors.outlineVariant), shape=MaterialTheme.shapes.medium) {
             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Filled.Storage,null,tint=colors.primary, modifier=Modifier.size(30.dp))
+                    Icon(DatabaseIcon,null,tint=colors.primary, modifier=Modifier.size(30.dp))
                     Column(Modifier.weight(1f)) {
                         Text("STORAGE",style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Bold)
                         Text("$totalFiles indexed files",style=MaterialTheme.typography.bodySmall)

@@ -616,7 +616,9 @@ private fun StorageSection(
 ) {
     val prefs = state.preferences
     var confirmDeleteAll by remember { mutableStateOf(false) }
-    val deleting by viewModel.deletingCloudBackups.collectAsStateWithLifecycle()
+    val deletionProgress by viewModel.cloudDeletionProgress.collectAsStateWithLifecycle()
+    val deleting = deletionProgress?.running == true
+    deletionProgress?.let { com.drdisagree.teledrive.presentation.components.CloudDeletionProgressDialog(it, viewModel::dismissCloudDeletionProgress) }
     if (confirmDeleteAll) {
         ConfirmDialog(
             title = "Permanently delete all Telegram backups?",
@@ -628,13 +630,19 @@ private fun StorageSection(
         )
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text("TELEGRAM STORAGE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(com.drdisagree.teledrive.presentation.components.DatabaseIcon, null,
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("TELEGRAM STORAGE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
         Spacer(Modifier.height(8.dp))
         Text("Manage your cloud backups. TeleDrive never deletes your phone originals.", style = MaterialTheme.typography.bodyMedium)
     }
     SettingsGroup {
         add {
             SettingsClickRow(
+                icon = com.drdisagree.teledrive.presentation.components.DatabaseIcon,
                 title = "Manage Telegram files and folders",
                 subtitle = "Select one file, multiple files or folders to permanently delete their cloud copies.",
                 onClick = { viewModel.openCloudFiles(onOpenCloudFiles) }

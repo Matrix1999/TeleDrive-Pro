@@ -401,11 +401,13 @@ class FilesViewModel(
         }
     }
 
+    val cloudDeletionProgress = cloudBackupDeletion.progress
+    fun dismissCloudDeletionProgress() = cloudBackupDeletion.dismissProgress()
+
     fun deleteCloudBackups(all: Boolean = false) {
-        if (_working.value != null) return
+        if (_working.value != null || cloudDeletionProgress.value?.running == true) return
         val ids = selection.value
         val folders = folderSelection.value
-        _working.value = UiText.Plain("Deleting Telegram backups…")
         viewModelScope.launch {
             try {
                 val result = withContext(NonCancellable) {
@@ -418,8 +420,6 @@ class FilesViewModel(
                 throw e
             } catch (_: Exception) {
                 _messages.tryEmit(UiText.Plain("Cloud deletion interrupted. Check the drive before retrying. Phone files unchanged."))
-            } finally {
-                _working.value = null
             }
         }
     }

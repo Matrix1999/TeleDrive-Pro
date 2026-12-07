@@ -10,7 +10,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Storage
+import com.drdisagree.teledrive.presentation.components.DatabaseIcon
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.drdisagree.teledrive.resources.Res
@@ -53,7 +53,7 @@ enum class SettingsSectionType(
     STORAGE(
         Res.string.settings_section_storage_title,
         Res.string.settings_section_storage_subtitle,
-        Icons.Filled.Storage
+        DatabaseIcon
     ),
     PERMISSIONS(
         Res.string.settings_section_permissions_title,

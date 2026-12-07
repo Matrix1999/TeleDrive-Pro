@@ -316,6 +316,8 @@ fun FilesScreen(
         }
     }
 
+    val deletionProgress by viewModel.cloudDeletionProgress.collectAsStateWithLifecycle()
+    deletionProgress?.let { com.drdisagree.teledrive.presentation.components.CloudDeletionProgressDialog(it, viewModel::dismissCloudDeletionProgress) }
     val working by viewModel.working.collectAsStateWithLifecycle()
     working?.let { BlockingProgressDialog(message = it.resolve()) }
 

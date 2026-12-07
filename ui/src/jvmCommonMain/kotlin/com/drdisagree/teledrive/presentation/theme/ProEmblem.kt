@@ -2,11 +2,11 @@ package com.drdisagree.teledrive.presentation.theme
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -17,47 +17,63 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.domain.model.HomeEmblem
 
+/** Clean, scalable cloud and folded paper plane. No muddy gray backdrop or raster art. */
 @Composable
 fun ProEmblem(modifier: Modifier = Modifier.size(56.dp), emblem: HomeEmblem = LocalHomeEmblem.current) {
     val accent = when (emblem) {
-        HomeEmblem.CRIMSON -> Color(0xFFFF243C)
+        HomeEmblem.CRIMSON -> Color(0xFFDC0000)
         HomeEmblem.BLUE -> Color(0xFF22B7FF)
-        HomeEmblem.WHITE -> Color.White
+        HomeEmblem.WHITE -> MaterialTheme.colorScheme.onSurface
         HomeEmblem.EMERALD -> Color(0xFF22E692)
         HomeEmblem.VIOLET -> Color(0xFFA855F7)
         HomeEmblem.GOLD -> Color(0xFFFFC857)
     }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val surface = MaterialTheme.colorScheme.surface
     Canvas(modifier) {
-        val unit = minOf(size.width,size.height)/100f
-        translate((size.width-100*unit)/2,(size.height-100*unit)/2) {
-            scale(unit,unit,Offset.Zero) {
-                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha=.26f),Color(0xFF050509)),Offset(50f,48f),49f),49f,Offset(50f,50f))
+        val unit = minOf(size.width, size.height) / 100f
+        translate((size.width - 100 * unit) / 2, (size.height - 100 * unit) / 2) {
+            scale(unit, unit, Offset.Zero) {
                 val shield = Path().apply {
-                    moveTo(50f,5f); lineTo(91f,19f); lineTo(85f,61f)
-                    quadraticTo(77f,83f,50f,96f); quadraticTo(23f,83f,15f,61f)
-                    lineTo(9f,19f);close()
+                    moveTo(50f, 5f); lineTo(91f, 20f); lineTo(87f, 57f)
+                    cubicTo(84f, 75f, 68f, 88f, 50f, 96f)
+                    cubicTo(32f, 88f, 16f, 75f, 13f, 57f)
+                    lineTo(9f, 20f); close()
                 }
-                if (emblem == HomeEmblem.CRIMSON || emblem == HomeEmblem.GOLD) {
-                    drawPath(shield,Brush.verticalGradient(listOf(Color(0xFF34343A),Color.Black),5f,95f))
-                    drawPath(shield,accent.copy(alpha=.3f),style=Stroke(8f,join=StrokeJoin.Round))
-                    drawPath(shield,Brush.linearGradient(listOf(Color.White,accent,Color(0xFF323238),accent)),style=Stroke(3.5f,join=StrokeJoin.Round))
-                } else {
-                    drawCircle(accent.copy(alpha=.6f),47f,Offset(50f,50f),style=Stroke(2f))
+                val framed = emblem == HomeEmblem.CRIMSON || emblem == HomeEmblem.GOLD
+                if (framed) {
+                    drawPath(shield, surface)
+                    drawPath(shield, accent, style = Stroke(5f, join = StrokeJoin.Round))
                 }
-                val cloud=Path().apply {
-                    moveTo(27f,72f); cubicTo(8f,71f,13f,46f,30f,44f)
-                    cubicTo(32f,18f,65f,16f,73f,41f)
-                    cubicTo(95f,39f,96f,72f,76f,72f);close()
+                val cloud = Path().apply {
+                    moveTo(27f, 70f)
+                    cubicTo(7f, 70f, 7f, 43f, 28f, 40f)
+                    cubicTo(31f, 19f, 61f, 16f, 71f, 37f)
+                    cubicTo(92f, 34f, 98f, 67f, 77f, 70f)
+                    lineTo(27f, 70f); close()
                 }
-                drawPath(cloud,Brush.linearGradient(listOf(Color(0xFF20232A),accent.copy(alpha=.32f),Color.Black)))
-                drawPath(cloud,accent.copy(alpha=.42f),style=Stroke(8f,join=StrokeJoin.Round))
-                drawPath(cloud,Brush.linearGradient(listOf(Color.White,accent,Color(0xFF70747D),accent)),style=Stroke(3.5f,cap=StrokeCap.Round,join=StrokeJoin.Round))
-                if(emblem==HomeEmblem.VIOLET) drawOval(accent,Offset(4f,35f),Size(92f,33f),style=Stroke(2f))
-                val plane=Path().apply {
-                    moveTo(25f,53f);lineTo(82f,31f);lineTo(62f,79f);lineTo(47f,64f);lineTo(39f,73f);lineTo(39f,61f);close()
+                if (emblem == HomeEmblem.VIOLET) {
+                    drawOval(accent, Offset(3f, 31f), Size(94f, 46f), style = Stroke(3f))
                 }
-                drawPath(plane,Brush.linearGradient(listOf(Color.White,accent,Color(0xFF80848D)),Offset(30f,35f),Offset(70f,77f)))
-                drawLine(Color.White,Offset(39f,61f),Offset(72f,39f),1.7f,StrokeCap.Round)
+                val cloudColor = if (emblem == HomeEmblem.CRIMSON) ink else accent
+                drawPath(cloud, surface)
+                drawPath(cloud, cloudColor, style = Stroke(4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                // Separate solid folds and a cutout seam give the symbol depth at small sizes.
+                val plane = Path().apply {
+                    moveTo(23f, 49f); lineTo(82f, 29f); lineTo(64f, 82f)
+                    lineTo(47f, 66f); lineTo(38f, 77f); lineTo(38f, 58f); close()
+                }
+                drawPath(plane, accent)
+                drawPath(plane, surface, style = Stroke(2.5f, join = StrokeJoin.Round))
+                val upperFold = Path().apply {
+                    moveTo(23f, 49f); lineTo(82f, 29f); lineTo(38f, 58f); close()
+                }
+                drawPath(upperFold, ink)
+                val lowerFold = Path().apply {
+                    moveTo(38f, 58f); lineTo(82f, 29f); lineTo(47f, 66f); lineTo(38f, 77f); close()
+                }
+                drawPath(lowerFold, surface)
+                drawLine(ink, Offset(47f, 66f), Offset(82f, 29f), 1.6f, StrokeCap.Round)
             }
         }
     }

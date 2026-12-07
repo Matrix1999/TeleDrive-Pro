@@ -309,8 +309,8 @@ class SettingsViewModel(
         _messages.tryEmit(UiText.Plain("Phone files are protected."))
     }
 
-    private val _deletingCloudBackups = MutableStateFlow(false)
-    val deletingCloudBackups = _deletingCloudBackups.asStateFlow()
+    val cloudDeletionProgress = cloudBackupDeletion.progress
+    fun dismissCloudDeletionProgress() = cloudBackupDeletion.dismissProgress()
 
     fun openCloudFiles(onOpen: () -> Unit) {
         viewModelScope.launch {
@@ -320,8 +320,7 @@ class SettingsViewModel(
     }
 
     fun deleteAllCloudBackups() {
-        if (_deletingCloudBackups.value) return
-        _deletingCloudBackups.value = true
+        if (cloudDeletionProgress.value?.running == true) return
         viewModelScope.launch {
             try {
                 val result = withContext(NonCancellable) {
@@ -330,7 +329,7 @@ class SettingsViewModel(
                 _messages.tryEmit(UiText.Plain(result.message ?: "Deleted ${result.removed} Telegram backups; ${result.failed} failed. Phone files unchanged."))
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { _messages.tryEmit(UiText.Plain("Cloud deletion interrupted. Check the drive before retrying.")) }
-            finally { _deletingCloudBackups.value = false }
+
         }
     }
 

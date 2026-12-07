@@ -10,12 +10,30 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal object BackupScanGate { val mutex = Mutex() }
 
 data class CloudDeletionResult(val removed: Int = 0, val failed: Int = 0, val message: String? = null)
+
+enum class CloudDeletionPhase { PREPARING, DELETING, FINALIZING, FINISHED }
+
+data class CloudDeletionProgress(
+    val phase: CloudDeletionPhase = CloudDeletionPhase.PREPARING,
+    val total: Int = 0,
+    val removed: Int = 0,
+    val failed: Int = 0,
+    val currentName: String? = null,
+    val message: String? = null
+) {
+    val running: Boolean get() = phase != CloudDeletionPhase.FINISHED
+    val processed: Int get() = removed + failed
+    val remaining: Int get() = (total - processed).coerceAtLeast(0)
+    val fraction: Float get() = if (total == 0) 0f else (processed.toFloat() / total).coerceIn(0f, 1f)
+}
 
 /** Never invokes a local-file or thumbnail deleter. Only the selected drive is eligible. */
 class CloudBackupDeletion(
@@ -33,12 +51,42 @@ class CloudBackupDeletion(
 ) {
     private val lock = Mutex()
 
-    suspend fun remove(fileIds: Set<String>, folderIds: Set<String>, all: Boolean): CloudDeletionResult =
-        lock.withLock {
-            BackupScanGate.mutex.withLock {
-                removeLocked(fileIds, folderIds, all)
-            }
+    private val _progress = MutableStateFlow<CloudDeletionProgress?>(null)
+    val progress = _progress.asStateFlow()
+
+    fun dismissProgress() {
+        val current = _progress.value
+        if (current != null && !current.running) _progress.compareAndSet(current, null)
+    }
+
+    private fun finish(result: CloudDeletionResult) {
+        _progress.value = (_progress.value ?: CloudDeletionProgress()).copy(
+            phase = CloudDeletionPhase.FINISHED, removed = result.removed, failed = result.failed,
+            currentName = null, message = result.message
+        )
+    }
+
+    suspend fun remove(fileIds: Set<String>, folderIds: Set<String>, all: Boolean): CloudDeletionResult {
+        if (!lock.tryLock()) return CloudDeletionResult(message = "A Telegram deletion is already running.")
+        _progress.value = CloudDeletionProgress()
+        try {
+            val result = BackupScanGate.mutex.withLock { removeLocked(fileIds, folderIds, all) }
+            finish(result)
+            return result
+        } catch (e: CancellationException) {
+            val current = _progress.value ?: CloudDeletionProgress()
+            finish(CloudDeletionResult(current.removed, current.failed, "Deletion interrupted. Refresh the drive to verify remaining files."))
+            throw e
+        } catch (e: Exception) {
+            val current = _progress.value ?: CloudDeletionProgress()
+            val result = CloudDeletionResult(current.removed, current.failed,
+                "Deletion interrupted. Some changes may not be indexed yet. Refresh the drive before retrying.")
+            finish(result)
+            return result
+        } finally {
+            lock.unlock()
         }
+    }
 
     private suspend fun removeLocked(fileIds: Set<String>, folderIds: Set<String>, all: Boolean): CloudDeletionResult {
         val chat = activeChannel.id() ?: return CloudDeletionResult(message = "Select a Telegram drive first.")
@@ -57,6 +105,7 @@ class CloudBackupDeletion(
         val candidates = fileDao.cloudDeletionCandidates(chat).filter {
             all || it.id in fileIds || it.folderId in tree || it.preTrashFolderId in tree
         }
+        _progress.value = CloudDeletionProgress(total = candidates.size)
         if (candidates.isEmpty()) return CloudDeletionResult(message = "No Telegram backups in this selection.")
 
         // Exclude known source paths before remote deletion, including files whose
@@ -77,17 +126,23 @@ class CloudBackupDeletion(
             if (activeChannel.id() != chat || settings.preferences.first().storageChatId != chat) {
                 return CloudDeletionResult(removed, failed, "Drive changed. Remaining backups were not deleted.")
             }
+            _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed, entity.name)
             val fileParts = parts.partsOfAll(listOf(entity.id))
             val messages = (listOfNotNull(entity.messageId) +
                 fileParts.filter { it.chatId == chat }.mapNotNull { it.messageId } +
                 listOfNotNull(entity.iconFileId?.substringAfter(":", "")?.toLongOrNull())).distinct()
-            if (messages.isEmpty()) continue
+            if (messages.isEmpty()) {
+                failed++
+                _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed)
+                continue
+            }
             try {
                 telegram.deleteMessages(chat, messages)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 failed++
+                _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed)
                 continue
             }
             parts.deleteFor(listOf(entity.id))
@@ -104,7 +159,9 @@ class CloudBackupDeletion(
                 fileDao.deleteByIds(listOf(entity.id))
             }
             removed++
+            _progress.value = CloudDeletionProgress(CloudDeletionPhase.DELETING, candidates.size, removed, failed)
         }
+        _progress.value = CloudDeletionProgress(CloudDeletionPhase.FINALIZING, candidates.size, removed, failed)
         if (failed == 0 && tree.isNotEmpty() && activeChannel.id() == chat) {
             // Only remove empty virtual folders, starting with leaves. Folders containing
             // retained local-only entries stay visible and cannot lose their contents.
