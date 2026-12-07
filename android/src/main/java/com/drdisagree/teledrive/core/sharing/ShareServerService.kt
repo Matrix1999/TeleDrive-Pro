@@ -15,6 +15,7 @@ import com.drdisagree.teledrive.core.media.MediaSourceFactory
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ internal class ShareServerService : Service() {
     private val files: FileRepository by inject()
     private val sources: MediaSourceFactory by inject()
     private val telegram: TelegramClient by inject()
+    private val settings: SettingsRepository by inject()
     private val notifications: AppNotifications by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var server: ShareHttpServer? = null
@@ -56,6 +58,11 @@ internal class ShareServerService : Service() {
         if (server != null) return START_NOT_STICKY
 
         val store = ShareStore(this)
+        val chatId = store.activeChat
+        if (chatId == 0L || telegram.authState.value != TelegramAuthState.Ready) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val listener = ServerSocket()
         try {
             listener.reuseAddress = true
@@ -77,6 +84,11 @@ internal class ShareServerService : Service() {
         scope.launch {
             telegram.authState.collect { auth ->
                 if (auth != TelegramAuthState.Ready) stopSelf()
+            }
+        }
+        scope.launch {
+            settings.preferences.collect { prefs ->
+                if (prefs.storageChatId != chatId) stopSelf()
             }
         }
         return START_NOT_STICKY

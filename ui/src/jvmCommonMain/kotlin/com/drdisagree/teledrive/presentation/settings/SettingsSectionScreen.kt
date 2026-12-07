@@ -894,7 +894,7 @@ private fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewModel
                 }
             )
         }
-        add(visible = prefs.encryptFiles) {
+        add {
             SettingsClickRow(
                 title = if (prefs.keyBackupCreated) {
                     stringResource(Res.string.settings_change_passphrase)

@@ -232,6 +232,34 @@ or single-file selection in Files or Gallery. Choose an expiry in hours or
 expiry or revokes the link. Recipients get a browser preview for supported
 media and a download button without signing in to Telegram.
 
+### Recover sharing links on a new Android device
+
+Sharing records are encrypted with the existing passphrase-recoverable content
+key, even when file upload encryption is disabled. Under Security settings,
+set a recovery passphrase and save its key backup in the selected drive before
+creating links. Existing local sharing records are migrated the first time
+recovery succeeds. Keep the recovery passphrase somewhere safe.
+
+TeleDrive stores an encrypted, append-only sharing journal in that private
+channel. It contains the drive/message/file identities, original tokens,
+expiry, revocations and the sharing address mode and hostname. The journal
+is hidden from the normal file list. Link creation, expiry changes and
+revocation require Telegram connectivity and are confirmed only after upload.
+
+On a replacement phone, sign into the same Telegram account, choose the
+existing drive, restore the encryption key with your passphrase in Security
+settings, and let sharing recovery finish. If needed, tap **Retry recovery**
+in Sharing server. Reconnect your existing Cloudflare Tunnel using its
+private connector token, then start the sharing server. Existing unexpired,
+unrevoked links use the original hostname and token. Local-network links
+still depend on the phone's current IP address.
+
+Tunnel credentials are never included in the journal or app. Each user
+configures their own hostname. Share from one active Android host at a time;
+stop the old server before transferring the tunnel to a new device. Settings
+and link recovery are scoped to the selected drive. Keep the internal
+journal documents in the channel; deleting them can invalidate recovery.
+
 ## Bringing existing files in
 
 Already have files sitting in a channel, a group, or Saved Messages? Forward

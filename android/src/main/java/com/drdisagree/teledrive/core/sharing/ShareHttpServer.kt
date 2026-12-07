@@ -20,6 +20,7 @@ internal class ShareHttpServer(
     private val sources: MediaSourceFactory,
     private val listener: ServerSocket
 ) : AutoCloseable {
+    private val servedChat = store.activeChat
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val workers = ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS, SynchronousQueue())
     private val readers = Array(8) { Any() }
@@ -51,7 +52,7 @@ internal class ShareHttpServer(
         val output = BufferedOutputStream(client.getOutputStream())
         val match = ROUTE.matchEntire(request.path)
         val token = match?.groupValues?.get(1)
-        val link = token?.let(store::active)
+        val link = token?.let(store::active)?.takeIf { it.chatId == servedChat }
         if (match == null || link == null) {
             page(output, request.head, "404 Not Found", "Link unavailable",
                 "<p>This link has expired, was revoked, or is unavailable.</p>")

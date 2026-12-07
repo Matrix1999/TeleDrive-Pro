@@ -5,18 +5,14 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URI
-import java.util.UUID
 import org.json.JSONObject
 
 internal class ShareStore(context: Context) {
     private val preferences = context.getSharedPreferences("web_sharing", Context.MODE_PRIVATE)
 
-    val domain: String get() = preferences.getString("domain", "").orEmpty()
-    val cloudflare: Boolean get() = preferences.getBoolean("cloudflare", false)
-
-    fun configure(cloudflare: Boolean, domain: String) {
-        check(preferences.edit().putBoolean("cloudflare", cloudflare).putString("domain", domain).commit())
-    }
+    val activeChat: Long get() = preferences.getLong("active_chat", 0L)
+    val domain: String get() = preferences.getString("domain:$activeChat", "").orEmpty()
+    val cloudflare: Boolean get() = preferences.getBoolean("cloudflare:$activeChat", false)
 
     fun baseUrl(): String? = if (cloudflare) domain.ifBlank { null } else localUrl()
 
@@ -30,7 +26,7 @@ internal class ShareStore(context: Context) {
     }.getOrNull()
 
     fun forFile(id: String): ShareLink? =
-        preferences.getString("file:$id", null)?.let(::find)
+        preferences.getString("file:$id", null)?.let(::find)?.takeIf { it.chatId == activeChat }
 
     fun find(token: String): ShareLink? {
         val value = preferences.getString("link:$token", null) ?: return null
@@ -40,27 +36,44 @@ internal class ShareStore(context: Context) {
     }
 
     fun active(token: String): ShareLink? =
-        find(token)?.takeIf { it.expires == 0L || it.expires > System.currentTimeMillis() }
+        find(token)?.takeIf { it.chatId == activeChat && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
 
-    @Synchronized
-    fun save(file: DriveFile, expires: Long): ShareLink {
-        val chat = requireNotNull(file.chatId)
-        val message = requireNotNull(file.messageId)
-        val previous = forFile(file.id)
-        val token = previous?.takeIf { it.matches(file) }?.token
-            ?: UUID.randomUUID().toString().replace("-", "")
-        val value = JSONObject().put("id", file.id).put("chat", chat)
-            .put("message", message).put("expires", expires)
-        val edit = preferences.edit()
-        if (previous != null && previous.token != token) edit.remove("link:${previous.token}")
-        check(edit.putString("file:${file.id}", token).putString("link:$token", value.toString()).commit())
-        return ShareLink(token, file.id, chat, message, expires)
+    /** Import the previous version's on-device links only into their own drive. */
+    fun legacySnapshot(chatId: Long): ShareRecoveryManifest {
+        val links = preferences.all.keys.filter { it.startsWith("link:") }
+            .mapNotNull { find(it.removePrefix("link:")) }
+            .filter { it.chatId == chatId }
+            .map { ShareRecoveryLink(it.token, it.fileId, it.chatId, it.messageId, it.expires) }
+        val oldDomain = preferences.getString("domain", "").orEmpty()
+        val oldCloudflare = preferences.getBoolean("cloudflare", false)
+        // Legacy settings were global. Migrate them once into the selected drive.
+        val config = if (activeChat == 0L && (oldDomain.isNotBlank() || oldCloudflare))
+            ShareRecoverySettings(oldCloudflare, oldDomain) else null
+        return ShareRecoveryManifest(chatId = chatId, settings = config, links = links)
     }
 
     @Synchronized
-    fun revoke(id: String) {
-        val token = forFile(id)?.token ?: return
-        check(preferences.edit().remove("link:$token").remove("file:$id").commit())
+    fun replaceRecovered(chatId: Long, state: ShareRecoveryManifest) {
+        require(state.chatId == chatId)
+        val edit = preferences.edit()
+        for (key in preferences.all.keys.filter { it.startsWith("link:") }) {
+            val link = find(key.removePrefix("link:")) ?: continue
+            if (link.chatId != chatId) continue
+            edit.remove(key)
+            if (preferences.getString("file:${link.fileId}", null) == link.token)
+                edit.remove("file:${link.fileId}")
+        }
+        for (record in state.links.filterNot { it.revoked }) {
+            val value = JSONObject().put("id", record.fileId).put("chat", record.chatId)
+                .put("message", record.messageId).put("expires", record.expires)
+            edit.putString("link:${record.token}", value.toString())
+                .putString("file:${record.fileId}", record.token)
+        }
+        val config = state.settings ?: ShareRecoverySettings(false, "")
+        check(edit.putLong("active_chat", chatId)
+            .putBoolean("cloudflare:$chatId", config.cloudflare)
+            .putString("domain:$chatId", config.domain)
+            .remove("domain").remove("cloudflare").commit())
     }
 
     companion object {

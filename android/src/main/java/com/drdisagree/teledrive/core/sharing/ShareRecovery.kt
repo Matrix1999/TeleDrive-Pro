@@ -1,0 +1,160 @@
+package com.drdisagree.teledrive.core.sharing
+
+import android.content.Context
+import com.drdisagree.teledrive.core.crypto.CryptoKeys
+import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
+import com.drdisagree.teledrive.core.crypto.StreamCrypto
+import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
+import com.drdisagree.teledrive.core.telegram.RemoteDocument
+import com.drdisagree.teledrive.core.telegram.TelegramAuthState
+import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
+import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
+import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Cloud writes are confirmed before the local share registry is updated. Never overwrite an
+ * unreadable backup, and never place a recovery secret in the manifest itself. */
+internal class ShareRecovery(
+    private val context: Context,
+    private val store: ShareStore,
+    private val telegram: TelegramClient,
+    private val settings: SettingsRepository,
+    private val keys: WrappedKeyRepository,
+    crypto: StreamCrypto
+) {
+    private val codec = ShareRecoveryCodec(crypto)
+    private val mutex = Mutex()
+
+    suspend fun restore(chatId: Long) = mutex.withLock {
+        val state = load(chatId)
+        apply(chatId, state)
+    }
+
+    suspend fun configure(chatId: Long, cloudflare: Boolean, domain: String) = mutex.withLock {
+        val state = load(chatId)
+        val normalized = if (domain.isBlank()) "" else requireNotNull(ShareStore.normalizeDomain(domain))
+        require(!cloudflare || normalized.isNotBlank())
+        val delta = ShareRecoveryManifest(chatId = chatId,
+            settings = ShareRecoverySettings(cloudflare, normalized))
+        if (state.settings == delta.settings) apply(chatId, state)
+        else commit(chatId, state, delta)
+    }
+
+    suspend fun save(chatId: Long, file: DriveFile, expires: Long): ShareLink = mutex.withLock {
+        require(file.chatId == chatId && !file.isTrashed && file.hasRemoteCopy)
+        val message = requireNotNull(file.messageId)
+        val state = load(chatId)
+        val existing = state.links.lastOrNull {
+            !it.revoked && it.fileId == file.id && it.messageId == message
+        }
+        val record = ShareRecoveryLink(
+            existing?.token ?: UUID.randomUUID().toString().replace("-", ""),
+            file.id, chatId, message, expires
+        )
+        val superseded = state.links.filter { !it.revoked && it.fileId == file.id && it.token != record.token }
+            .map { it.copy(revoked = true) }
+        commit(chatId, state, ShareRecoveryManifest(chatId = chatId, links = superseded + record))
+        ShareLink(record.token, record.fileId, record.chatId, record.messageId, record.expires)
+    }
+
+    suspend fun revoke(chatId: Long, file: DriveFile) = mutex.withLock {
+        require(file.chatId == chatId)
+        val state = load(chatId)
+        val records = state.links.filter { !it.revoked && it.fileId == file.id }
+            .map { it.copy(revoked = true) }
+        if (records.isNotEmpty()) {
+            commit(chatId, state, ShareRecoveryManifest(chatId = chatId, links = records))
+        } else apply(chatId, state)
+    }
+
+    private suspend fun checkDrive(chatId: Long) {
+        check(telegram.authState.value == TelegramAuthState.Ready &&
+            settings.preferences.first().storageChatId == chatId) { "Select the drive again." }
+    }
+
+    private fun contentKey(): ByteArray = keys.get(CryptoKeys.CONTENT)?.copyOf()
+        ?: error("Set or restore your recovery passphrase in Settings → Security first.")
+
+    private suspend fun load(chatId: Long): ShareRecoveryManifest {
+        checkDrive(chatId)
+        val key = contentKey()
+        try {
+            val documents = mutableListOf<RemoteDocument>()
+            var backupFound = false
+            var cursor = 0L
+            do {
+                val page = telegram.fetchDocuments(chatId, cursor, 100)
+                for (document in page.documents) {
+                    if (document.fileName == KeyBackupCodec.BACKUP_FILE_NAME ||
+                        document.caption.startsWith("#teledrive-keybackup")) backupFound = true
+                    if (document.fileName == ShareRecoveryManifest.FILE_NAME ||
+                        document.caption.startsWith(ShareRecoveryManifest.MARKER)) documents += document
+                }
+                val next = page.nextFromMessageId
+                check(next == 0L || next != cursor) { "Could not finish recovery lookup." }
+                cursor = next
+            } while (cursor != 0L)
+            check(backupFound) { "Save a recovery passphrase in this drive before sharing." }
+            var state = ShareRecoveryManifest(chatId = chatId)
+            for (document in documents.distinctBy { it.messageId }.sortedBy { it.messageId }) {
+                var path: String? = null
+                telegram.downloadDocument(document.remoteFileId).collect { event ->
+                    if (event is TelegramDownloadEvent.Completed) path = event.localPath
+                }
+                val file = path?.let(::File) ?: error("Sharing recovery download incomplete.")
+                val delta = codec.decode(key, chatId, file.readBytes())
+                val domain = delta.settings?.domain
+                require(domain.isNullOrBlank() || ShareStore.normalizeDomain(domain) == domain)
+                require(delta.settings?.cloudflare != true || !domain.isNullOrBlank())
+                state = mergeShareRecovery(state, delta)
+            }
+            // Only migrate local legacy records when no cloud journal exists. Otherwise the cloud
+            // is authoritative, including tombstones, so a stale local token cannot be revived.
+            if (documents.isEmpty()) {
+                val legacy = store.legacySnapshot(chatId)
+                if (legacy.links.isNotEmpty() || legacy.settings != null) {
+                    publish(chatId, legacy)
+                    state = legacy
+                }
+            }
+            checkDrive(chatId)
+            return state
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    private suspend fun commit(chatId: Long, state: ShareRecoveryManifest, delta: ShareRecoveryManifest) {
+        publish(chatId, delta)
+        apply(chatId, mergeShareRecovery(state, delta))
+    }
+
+    private suspend fun apply(chatId: Long, state: ShareRecoveryManifest) {
+        checkDrive(chatId)
+        store.replaceRecovered(chatId, state)
+    }
+
+    private suspend fun publish(chatId: Long, manifest: ShareRecoveryManifest) {
+        checkDrive(chatId)
+        val key = contentKey()
+        val staging = File.createTempFile("share-recovery-", ".bin", context.cacheDir)
+        try {
+            staging.writeBytes(codec.encode(key, manifest))
+            var completed = false
+            telegram.uploadDocument(chatId, staging.absolutePath, ShareRecoveryManifest.FILE_NAME,
+                "application/octet-stream", ShareRecoveryManifest.MARKER).collect { event ->
+                if (event is TelegramUploadEvent.Completed) completed = true
+            }
+            check(completed) { "Sharing recovery upload incomplete." }
+        } finally {
+            key.fill(0)
+            staging.delete()
+        }
+    }
+}
