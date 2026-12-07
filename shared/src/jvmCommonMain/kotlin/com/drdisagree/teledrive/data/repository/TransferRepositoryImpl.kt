@@ -368,7 +368,7 @@ class TransferRepositoryImpl(
         fileDao.deleteCancelledBackupEntries()
     }
 
-    private suspend fun kickWorker() {
+    internal suspend fun kickWorker() {
         val prefs = settingsRepository.preferences.first()
         transferScheduler.kick(prefs.allowMeteredTransfers)
     }

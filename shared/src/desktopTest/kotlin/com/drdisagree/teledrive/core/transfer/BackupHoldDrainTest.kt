@@ -105,12 +105,22 @@ class BackupHoldDrainTest {
         assertEquals(TransferState.QUEUED, transfers.byId("backup")!!.state)
     }
 
-    private suspend fun queue(id: String, type: TransferType) {
+    @Test
+    fun `a busy file does not block a different upload or backup`() = runBlocking {
+        queue("first", TransferType.UPLOAD, "file-a")
+        queue("duplicate", TransferType.BACKUP, "file-a")
+        queue("independent", TransferType.BACKUP, "file-b")
+        val outgoing = listOf(TransferType.UPLOAD, TransferType.BACKUP)
+        assertEquals("independent", transfers.nextQueuedExcludingFiles(outgoing, listOf("file-a"))?.id)
+        assertEquals(null, transfers.nextQueuedExcludingFiles(outgoing, listOf("file-a", "file-b")))
+    }
+
+    private suspend fun queue(id: String, type: TransferType, fileId: String? = null) {
         transfers.upsert(
             TransferEntity(
                 id = id,
                 type = type,
-                fileId = null,
+                fileId = fileId,
                 displayName = id,
                 localPath = null,
                 chatId = null,

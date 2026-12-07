@@ -102,6 +102,13 @@ interface TransferDao {
     )
     suspend fun nextQueuedOf(types: List<TransferType>, limit: Int): List<TransferEntity>
 
+    @Query(
+        """SELECT * FROM transfers WHERE state = 'QUEUED' AND type IN (:types)
+           AND (fileId IS NULL OR fileId NOT IN (:busyFiles))
+           ORDER BY priority DESC, createdAt ASC LIMIT 1"""
+    )
+    suspend fun nextQueuedExcludingFiles(types: List<TransferType>, busyFiles: List<String>): TransferEntity?
+
     @Query("SELECT EXISTS(SELECT 1 FROM transfers WHERE state = 'QUEUED' AND type = :type)")
     suspend fun hasQueued(type: TransferType): Boolean
 

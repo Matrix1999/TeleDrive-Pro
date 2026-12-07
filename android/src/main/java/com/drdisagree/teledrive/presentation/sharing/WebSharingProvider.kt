@@ -43,6 +43,9 @@ import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.sharing.ShareRecovery
+import com.drdisagree.teledrive.core.sharing.ShareRecoveryNeedsPassphrase
+import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.domain.repository.KeyBackupRepository
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.core.sharing.ShareLink
@@ -86,8 +89,10 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             recoveryMessage = "Sharing recovery is up to date."
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ShareRecoveryNeedsPassphrase) {
+            recoveryMessage = "Sharing requires a recovery passphrase. Set or restore it below; file encryption can remain off."
         } catch (_: Exception) {
-            recoveryMessage = "Sharing recovery unavailable. Set or restore your recovery passphrase in Security settings, then retry online."
+            recoveryMessage = "Could not read your sharing backup from Telegram. Check your connection and retry. Existing links have not been replaced."
         }
     }
     val readyChat = recoveredChat?.takeIf { it == chat && auth == TelegramAuthState.Ready }
@@ -132,6 +137,13 @@ private fun ServerDialog(
     val status by ShareServerService.status.collectAsStateWithLifecycle()
     val running = status == ShareServerService.RUNNING
     val cipher = koinInject<CredentialCipher>()
+    val keyBackup = koinInject<KeyBackupRepository>()
+    val settingsRepository = koinInject<SettingsRepository>()
+    var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var recoverySetup by remember { mutableStateOf(false) }
+    var guideOpen by remember { mutableStateOf(false) }
+    var restoreMode by remember { mutableStateOf(false) }
     val credentials = remember(context, cipher) { TunnelCredentials(context.applicationContext, cipher) }
     val tunnelStatus by TunnelConsole.status.collectAsStateWithLifecycle()
     val consoleLines by TunnelConsole.lines.collectAsStateWithLifecycle()
@@ -195,14 +207,83 @@ private fun ServerDialog(
         else error = "Allow local network access to start LAN sharing."
     }
 
+    if (guideOpen) {
+        TunnelSetupGuide(
+            recoveryReady = chatId != null,
+            hostname = hostname,
+            onRecovery = { guideOpen = false; recoverySetup = true },
+            onConfigure = { guideOpen = false; if (!running) cloudflare = true; if (chatId == null) recoverySetup = true },
+            onDismiss = { guideOpen = false }
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = { if (!busy) onClose() },
         title = { Text("Sharing server") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilledTonalButton(onClick = { guideOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Cloudflare setup guide")
+                }
                 Text(status)
                 Text(recoveryMessage)
-                if (chatId == null) TextButton(onClick = onRetry) { Text("Retry recovery") }
+                if (chatId == null) {
+                    TextButton(enabled = !busy, onClick = onRetry) { Text("Retry recovery") }
+                    TextButton(enabled = !busy, onClick = { recoverySetup = !recoverySetup }) {
+                        Text("Set or restore recovery passphrase")
+                    }
+                    if (recoverySetup) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!restoreMode, { restoreMode = false; confirmPassphrase = "" }, label = { Text("Set up") })
+                            FilterChip(restoreMode, { restoreMode = true; confirmPassphrase = "" }, label = { Text("Restore") })
+                        }
+                        Text("Protects your sharing backup. You do not need to enable file encryption.")
+                        OutlinedTextField(passphrase, { passphrase = it }, label = { Text("Recovery passphrase") },
+                            visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = !busy)
+                        if (!restoreMode) OutlinedTextField(confirmPassphrase, { confirmPassphrase = it },
+                            label = { Text("Confirm passphrase") }, visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true, enabled = !busy)
+                        TextButton(enabled = !busy && if (restoreMode) passphrase.isNotEmpty() else
+                            passphrase.length >= 8 && passphrase == confirmPassphrase, onClick = {
+                            val secret = passphrase.toCharArray()
+                            val restoring = restoreMode
+                            busy = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    val success = withContext(Dispatchers.IO) {
+                                        val ok = if (restoring) {
+                                            val result = keyBackup.restore(secret)
+                                            result is AppResult.Success && result.value == true
+                                        } else {
+                                            // Never replace an existing recovery secret through this shortcut.
+                                            when (val existing = keyBackup.backupHint()) {
+                                                is AppResult.Success -> false
+                                                is AppResult.Failure -> if (existing.error == com.drdisagree.teledrive.core.common.AppError.NotFound)
+                                                    keyBackup.createBackup(secret, null) is AppResult.Success else false
+                                            }
+                                        }
+                                        if (ok) settingsRepository.update { it.copy(keyBackupCreated = true) }
+                                        ok
+                                    }
+                                    if (success) {
+                                        recoverySetup = false
+                                        onRetry()
+                                    } else error = "Recovery could not be completed. If a backup already exists, use Restore and its original passphrase."
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    error = "Recovery request failed. Check your connection and retry."
+                                } finally {
+                                    secret.fill('\u0000')
+                                    passphrase = ""
+                                    confirmPassphrase = ""
+                                    busy = false
+                                }
+                            }
+                        }) { Text(if (restoreMode) "Restore recovery" else "Create recovery backup") }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!cloudflare, { cloudflare = false }, label = { Text("Local network") },
                         enabled = chatId != null && !running && !busy)
@@ -364,7 +445,7 @@ private fun FileLinkDialog(
                     existing ?: recovery.save(drive, file, System.currentTimeMillis() + 86_400_000L)
                 }
                 link = current
-                val download = "$address/s/${current.token}/download"
+                val download = "$address/s/${current.token}"
                 context.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("TeleDrive download link", download))
                 feedback = "Direct download link copied."
@@ -447,7 +528,7 @@ private fun FileLinkDialog(
                     }
                 }
                 if (url != null && link?.let { it.expires == 0L || it.expires > System.currentTimeMillis() } == true) {
-                    val downloadUrl = "$url/download"
+                    val downloadUrl = url
                     val addressMode = if (url.startsWith("https://")) "Cloudflare domain" else "Local network"
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     Text(addressMode, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
@@ -458,7 +539,7 @@ private fun FileLinkDialog(
                         feedback = "Download link copied."
                     }) { Text("Copy download link") }
                     TextButton(onClick = {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("TeleDrive preview link", url))
+                        clipboard.setPrimaryClip(ClipData.newPlainText("TeleDrive preview link", "$url/preview"))
                         feedback = "Preview link copied."
                     }) { Text("Copy preview link") }
                 }

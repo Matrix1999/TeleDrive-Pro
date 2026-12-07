@@ -1,6 +1,9 @@
 package com.drdisagree.teledrive.core.transfer
 
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.network.NetworkMonitor
+import com.drdisagree.teledrive.core.network.NetworkStatus
+import com.drdisagree.teledrive.core.power.PowerMonitor
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.KeyUnavailableException
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
@@ -74,13 +77,17 @@ class TransferExecutor(
     private val partDownloader: PartDownloader,
     private val apkIconUploader: ApkIconUploader,
     private val localCopyDeleter: LocalCopyDeleter,
-    private val uploadVerifier: UploadVerifier
+    private val uploadVerifier: UploadVerifier,
+    private val networkMonitor: NetworkMonitor? = null,
+    private val powerMonitor: PowerMonitor? = null
 ) {
 
     /**
      * A dead connection stops emitting without an error, which would leave the row RUNNING forever.
      */
-    private fun <T> Flow<T>.failWhenIdle(message: String): Flow<T> = channelFlow {
+    private class DeferredTransfer : Exception()
+
+    private fun <T> Flow<T>.failWhenIdle(message: String, transfer: TransferEntity): Flow<T> = channelFlow {
         val relay = Channel<T>(Channel.BUFFERED)
         launch {
             try {
@@ -90,13 +97,36 @@ class TransferExecutor(
                 relay.close(e)
             }
         }
+        var idleSince = System.nanoTime()
+        var offlineSince: Long? = null
         while (true) {
-            val received =
-                withTimeoutOrNull(STALL_TIMEOUT_MS.milliseconds) { relay.receiveCatching() }
-                    ?: throw TelegramException(STALL_CODE, message)
-            received.exceptionOrNull()?.let { throw it }
-            if (received.isClosed) break
-            send(received.getOrThrow())
+            checkControl(transfer.id)
+            val network = networkMonitor?.currentStatus()
+            val prefs = settingsRepository.preferences.first()
+            if (network == NetworkStatus.METERED && !prefs.allowMeteredTransfers ||
+                transfer.type == TransferType.BACKUP && (
+                    network == NetworkStatus.METERED && prefs.backupWifiOnly ||
+                        prefs.backupChargingOnly && powerMonitor?.isCharging() == false
+                    )) throw DeferredTransfer()
+            val received = withTimeoutOrNull(CONTROL_POLL_MS.milliseconds) { relay.receiveCatching() }
+            val now = System.nanoTime()
+            if (received != null) {
+                received.exceptionOrNull()?.let { throw it }
+                if (received.isClosed) break
+                send(received.getOrThrow())
+                idleSince = now
+            }
+            if (network == NetworkStatus.UNAVAILABLE) {
+                // Do not cancel TDLib's pending upload during an ordinary connectivity gap.
+                idleSince = now
+                val since = offlineSince ?: now.also { offlineSince = it }
+                if ((now - since) / 1_000_000 >= OFFLINE_GRACE_MS) throw DeferredTransfer()
+            } else {
+                if (offlineSince != null) idleSince = now
+                offlineSince = null
+                if ((now - idleSince) / 1_000_000 >= STALL_TIMEOUT_MS)
+                    throw TelegramException(STALL_CODE, message)
+            }
         }
     }
 
@@ -105,6 +135,8 @@ class TransferExecutor(
             TransferType.UPLOAD, TransferType.BACKUP -> executeUpload(transfer)
             TransferType.DOWNLOAD, TransferType.RESTORE -> executeDownload(transfer)
         }
+    } catch (_: DeferredTransfer) {
+        TransferOutcome.Deferred
     } catch (_: KeyUnavailableException) {
         TransferOutcome.Failed(messages.keyMissing)
     } catch (e: CancellationException) {
@@ -219,7 +251,7 @@ class TransferExecutor(
                 mimeType = if (encrypt) "application/octet-stream" else entity.mimeType,
                 caption = caption,
                 thumbnailPath = previewPath
-            ).failWhenIdle(messages.uploadStalled).collect { event ->
+            ).failWhenIdle(messages.uploadStalled, transfer).collect { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
                     is TelegramUploadEvent.Started -> Unit
@@ -320,7 +352,9 @@ class TransferExecutor(
             .maxFileBytes
         val plainSize = source.length()
         val uploadSize = if (encrypt) streamCrypto.storedSize(plainSize) else plainSize
-        return FileParts.splits(uploadSize, limit)
+        // Keep the established on-disk 512 MiB part format; use it for new large
+        // uploads too, so confirmed parts survive worker/process restarts.
+        return FileParts.splits(uploadSize, limit) || plainSize > FileParts.PART_SIZE
     }
 
     private suspend fun uploadInParts(
@@ -341,6 +375,7 @@ class TransferExecutor(
 
         return try {
             partUploader.upload(entity, sourceFile, chatId, manifest, encrypt, previewPath)
+                .failWhenIdle(messages.uploadStalled, transfer)
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -458,7 +493,7 @@ class TransferExecutor(
             var outcome: TransferOutcome =
                 TransferOutcome.Failed(messages.downloadEnded)
             telegramClient.downloadDocument(remoteFileId)
-                .failWhenIdle(messages.downloadStalled)
+                .failWhenIdle(messages.downloadStalled, transfer)
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -517,7 +552,7 @@ class TransferExecutor(
 
         return try {
             partDownloader.download(entity.id, entity.isEncrypted, target)
-                .failWhenIdle(messages.downloadStalled)
+                .failWhenIdle(messages.downloadStalled, transfer)
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -695,6 +730,8 @@ class TransferExecutor(
         private const val EAGER_HASH_LIMIT = 512L * 1024 * 1024
         private const val SPACE_MARGIN_BYTES = 256L * 1024 * 1024
         private const val STALL_TIMEOUT_MS = 180_000L
+        private const val CONTROL_POLL_MS = 5_000L
+        private const val OFFLINE_GRACE_MS = 10 * 60_000L
         private const val STALL_CODE = 408
     }
 }

@@ -38,10 +38,18 @@ class TransferQueueDrainer(
     private val damagedUploadNotifier: DamagedUploadNotifier
 ) {
 
+    private val drainLock = Mutex()
     private val claimLock = Mutex()
-    private val executing = mutableMapOf<String, TransferType>()
+    private val executing = mutableMapOf<String, TransferEntity>()
 
     suspend fun drain(
+        isStopped: () -> Boolean,
+        onTerminalFailure: suspend (TransferEntity) -> Unit
+    ): TransferDrainResult = drainLock.withLock {
+        drainLocked(isStopped, onTerminalFailure)
+    }
+
+    private suspend fun drainLocked(
         isStopped: () -> Boolean,
         onTerminalFailure: suspend (TransferEntity) -> Unit
     ): TransferDrainResult {
@@ -94,6 +102,14 @@ class TransferQueueDrainer(
                 }.joinAll()
             }
         } catch (e: CancellationException) {
+            // WorkManager can stop a foreground worker when a network constraint changes.
+            // Preserve completed rows/parts and make interrupted rows runnable again.
+            withContext(NonCancellable) {
+                claimLock.withLock {
+                    executing.clear()
+                    transferDao.requeueRunning()
+                }
+            }
             throw e
         } catch (e: Throwable) {
             SafeLog.w(TAG, "Draining the transfer queue failed", e)
@@ -144,23 +160,18 @@ class TransferQueueDrainer(
 
     private suspend fun nextClaimable(
         includeBackups: Boolean,
-        skip: Set<String> = emptySet(),
-        includeUploads: Boolean = true
+        busyFiles: List<String> = emptyList()
     ): TransferEntity? {
-        val types = TransferType.entries.filter { type ->
-            (includeBackups || type != TransferType.BACKUP) &&
-                    (includeUploads || type.isIncoming)
-        }
-        if (types.isEmpty()) return null
-        return transferDao.nextQueuedOf(types, skip.size + 1).firstOrNull { it.id !in skip }
+        val types = TransferType.entries.filter { includeBackups || it != TransferType.BACKUP }
+        return transferDao.nextQueuedExcludingFiles(types, busyFiles.ifEmpty { listOf("") })
     }
 
     private suspend fun claimNextQueued(includeBackups: Boolean): String? = claimLock.withLock {
-        val uploading = executing.values.any { !it.isIncoming }
-        val next = nextClaimable(includeBackups, executing.keys, includeUploads = !uploading)
-            ?: return@withLock null
+        // Independent uploads can run concurrently. Never modify the same file from two slots.
+        val busyFiles = executing.values.mapNotNull { it.fileId }
+        val next = nextClaimable(includeBackups, busyFiles) ?: return@withLock null
         transferDao.setState(next.id, TransferState.RUNNING, System.currentTimeMillis())
-        executing[next.id] = next.type
+        executing[next.id] = next
         next.id
     }
 
@@ -193,7 +204,20 @@ class TransferQueueDrainer(
                     return
                 }
 
+                is TransferOutcome.Deferred -> {
+                    markState(transferId, TransferState.QUEUED)
+                    return
+                }
+
                 is TransferOutcome.Failed -> {
+                    val prefs = settingsRepository.preferences.first()
+                    val network = networkMonitor.currentStatus()
+                    if (network == NetworkStatus.UNAVAILABLE ||
+                        (network == NetworkStatus.METERED && !prefs.allowMeteredTransfers) ||
+                        (current.type == TransferType.BACKUP && currentHold(prefs) != null)) {
+                        markState(transferId, TransferState.QUEUED)
+                        return
+                    }
                     attempt++
                     if (attempt > maxRetries) {
                         withContext(NonCancellable) {

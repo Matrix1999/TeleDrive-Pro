@@ -340,7 +340,7 @@ class BackupRepositoryImpl(
     override suspend fun resumeBackup(sessionId: String) {
         setTransfers(sessionId, from = TransferState.PAUSED, to = TransferState.QUEUED)
         backupDao.setSessionStatus(sessionId, BackupSessionStatus.RUNNING, null)
-        transferRepository.recoverOrphanedTransfers()
+        transferRepository.kickWorker()
     }
 
     override suspend fun cancelBackup(sessionId: String) {

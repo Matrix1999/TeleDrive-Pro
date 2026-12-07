@@ -29,9 +29,7 @@ class TelegramPacer {
         return try {
             block()
         } catch (e: TelegramException) {
-            if (e.isRateLimit) {
-                recordFloodWait(e.retryAfterSeconds ?: FALLBACK_SECONDS)
-            }
+            recordFailure(e)
             throw e
         }
     }
@@ -61,11 +59,15 @@ class TelegramPacer {
         return ((1.0 - tokens) / TOKENS_PER_MS).toLong().coerceAtLeast(MIN_WAIT_MS)
     }
 
-    private fun recordFloodWait(seconds: Int) {
-        val until = System.currentTimeMillis() + (seconds + 1) * 1000L
-        if (until > floodUntil) {
-            floodUntil = until
-            SafeLog.w(TAG, "Flood wait for ${seconds}s, holding every request")
+    suspend fun recordFailure(error: TelegramException) {
+        if (!error.isRateLimit) return
+        val seconds = (error.retryAfterSeconds ?: FALLBACK_SECONDS).coerceAtLeast(1)
+        mutex.withLock {
+            val until = System.currentTimeMillis() + (seconds.toLong() + 1) * 1000L
+            if (until > floodUntil) {
+                floodUntil = until
+                SafeLog.w(TAG, "Flood wait for ${seconds}s, holding every request")
+            }
         }
     }
 

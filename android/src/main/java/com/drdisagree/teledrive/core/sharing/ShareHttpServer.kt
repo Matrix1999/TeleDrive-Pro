@@ -64,8 +64,8 @@ internal class ShareHttpServer(
             return
         }
         val preview = file.mimeType.lowercase().takeIf { it in PREVIEW_TYPES }
-        val action = match.groupValues[2]
-        if (action.isEmpty()) {
+        val action = match.groupValues[2].ifEmpty { "download" }
+        if (action == "preview") {
             val player = when {
                 preview?.startsWith("image/") == true -> "<img src='/s/$token/view' alt=''>"
                 preview?.startsWith("audio/") == true -> "<audio controls preload='metadata' src='/s/$token/view'></audio>"
@@ -74,7 +74,7 @@ internal class ShareHttpServer(
                 else -> ""
             }
             page(output, request.head, "200 OK", file.name,
-                "<p>${file.sizeBytes} bytes</p>$player<p><a href='/s/$token/download'>Download</a></p>")
+                "<p>${file.sizeBytes} bytes</p>$player<p><a href='/s/$token'>Download</a></p>")
             return
         }
         // TDLib range requests for the same message share its download state.
@@ -189,7 +189,7 @@ internal class ShareHttpServer(
     private data class Request(val head: Boolean, val path: String, val range: String?)
 
     companion object {
-        private val ROUTE = Regex("/s/([a-f0-9]{32})(?:/(view|download))?")
+        internal val ROUTE = Regex("/s/([a-f0-9]{32})(?:/(view|download|preview))?")
         private val PREVIEW_TYPES = setOf("image/jpeg", "image/png", "image/gif", "image/webp",
             "image/avif", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/flac",
             "video/mp4", "video/webm", "video/ogg", "application/pdf")

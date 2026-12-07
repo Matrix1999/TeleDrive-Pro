@@ -53,7 +53,10 @@ class WorkTransferScheduler(
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(
-                        if (allowMetered) NetworkType.CONNECTED else NetworkType.UNMETERED
+                        // Keep active TDLib uploads alive across brief disconnections.
+                        // The queue checks connectivity before starting work, and the executor
+                        // enforces metered/backup policy while an active transfer is waiting.
+                        if (allowMetered) NetworkType.NOT_REQUIRED else NetworkType.UNMETERED
                     )
                     .build()
             )

@@ -218,7 +218,10 @@ Ubuntu 22.04.
 
 ## Share files from Android
 
-Open **Settings → Sharing server** and choose one of two address modes.
+Open **Settings → Sharing server → Cloudflare setup guide** for the illustrated
+beginner instructions. The guide includes the dashboard, passphrase setup,
+the connector token, published hostname and a copyable local origin URL.
+Choose one of two address modes.
 
 - **Local network** shows the phone's LAN address. Anyone with a share link and
   access to the same network can open it.
@@ -229,8 +232,10 @@ Open **Settings → Sharing server** and choose one of two address modes.
 Start the server, then open **Share link** from a backed-up file's preview menu
 or single-file selection in Files or Gallery. Choose an expiry in hours or
 **Never expires**, create the link, and copy it. The same menu changes the
-expiry or revokes the link. Recipients get a browser preview for supported
-media and a download button without signing in to Telegram.
+expiry or revokes the link. **Copy link** copies a direct download URL
+(`/s/<token>`, with no download suffix); **Copy preview link** opens the
+optional browser preview for supported media. Existing `/download` URLs
+remain valid. Recipients do not need Telegram accounts.
 
 ### Recover sharing links on a new Android device
 
@@ -343,9 +348,13 @@ set a hint when you create it and keep the passphrase out of the hint.
   verifies everything, so use it when integrity matters more than starting fast.
 - Telegram cannot rename a document inside a sent message, so a rename updates
   the caption manifest, which is what a rebuild reads.
-- TDLib cannot resume a single upload, so pausing one that fits in one message
-  restarts it. A split upload resumes at the last completed part, and downloads
-  always resume.
+- Parallel transfers are configurable under Advanced (up to six). Independent
+  uploads share that limit and respect Telegram flood waits. Short connection
+  gaps can keep an active TDLib upload pending for up to ten minutes when
+  metered transfers are allowed; longer gaps are queued for retry. Completed
+  files are retained and split uploads resume from confirmed parts (512 MiB
+  per part). Single-message uploads can restart after cancellation or process
+  death; byte-exact recovery of an unfinished message is not guaranteed.
 
 ## Testing
 

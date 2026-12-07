@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+internal class ShareRecoveryNeedsPassphrase : IllegalStateException("Sharing recovery passphrase required")
+
 /** Cloud writes are confirmed before the local share registry is updated. Never overwrite an
  * unreadable backup, and never place a recovery secret in the manifest itself. */
 internal class ShareRecovery(
@@ -79,7 +81,7 @@ internal class ShareRecovery(
     }
 
     private fun contentKey(): ByteArray = keys.get(CryptoKeys.CONTENT)?.copyOf()
-        ?: error("Set or restore your recovery passphrase in Settings → Security first.")
+        ?: throw ShareRecoveryNeedsPassphrase()
 
     private suspend fun load(chatId: Long): ShareRecoveryManifest {
         checkDrive(chatId)
@@ -100,7 +102,7 @@ internal class ShareRecovery(
                 check(next == 0L || next != cursor) { "Could not finish recovery lookup." }
                 cursor = next
             } while (cursor != 0L)
-            check(backupFound) { "Save a recovery passphrase in this drive before sharing." }
+            if (!backupFound) throw ShareRecoveryNeedsPassphrase()
             var state = ShareRecoveryManifest(chatId = chatId)
             for (document in documents.distinctBy { it.messageId }.sortedBy { it.messageId }) {
                 var path: String? = null

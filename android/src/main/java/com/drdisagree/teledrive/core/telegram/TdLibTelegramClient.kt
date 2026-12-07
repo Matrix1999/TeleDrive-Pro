@@ -920,9 +920,9 @@ class TdLibTelegramClient(
                     is TdApi.UpdateMessageSendFailed -> {
                         if (update.oldMessageId == pendingId) {
                             finished = true
-                            close(
-                                TelegramException.from(update.error.code, update.error.message)
-                            )
+                            val error = TelegramException.from(update.error.code, update.error.message)
+                            pacer.recordFailure(error)
+                            close(error)
                         }
                     }
                 }
@@ -1269,6 +1269,7 @@ class TdLibTelegramClient(
                 return block()
             } catch (e: TelegramException) {
                 if (!e.isRateLimit || attempt++ >= RATE_LIMIT_RETRIES) throw e
+                pacer.recordFailure(e)
                 delay(
                     (((e.retryAfterSeconds
                         ?: RATE_LIMIT_FALLBACK_SECONDS) + 1) * 1000L).milliseconds
