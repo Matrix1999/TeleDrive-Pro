@@ -51,6 +51,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - name: Build Android Cloudflare connector
+        run: bash native/build-cloudflared.sh arm64-v8a armeabi-v7a x86 x86_64
+
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
 

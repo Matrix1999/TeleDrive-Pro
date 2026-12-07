@@ -31,6 +31,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontFamily
+import com.drdisagree.teledrive.core.crypto.CredentialCipher
+import com.drdisagree.teledrive.core.sharing.TunnelCredentials
+import com.drdisagree.teledrive.core.sharing.TunnelConsole
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
@@ -121,11 +126,23 @@ private fun ServerDialog(
     val scope = rememberCoroutineScope()
     val status by ShareServerService.status.collectAsStateWithLifecycle()
     val running = status == ShareServerService.RUNNING
+    val cipher = koinInject<CredentialCipher>()
+    val credentials = remember(context, cipher) { TunnelCredentials(context.applicationContext, cipher) }
+    val tunnelStatus by TunnelConsole.status.collectAsStateWithLifecycle()
+    val consoleLines by TunnelConsole.lines.collectAsStateWithLifecycle()
+    var token by remember { mutableStateOf("") }
+    var credentialRevision by remember { mutableStateOf(0) }
+    var terminalOpen by remember { mutableStateOf(false) }
+    var command by remember { mutableStateOf("") }
     var cloudflare by remember { mutableStateOf(store.cloudflare) }
     var domain by remember { mutableStateOf(store.domain) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var localUrl by remember { mutableStateOf<String?>(null) }
+    val hostname = ShareStore.normalizeDomain(domain)
+    val tokenSaved = remember(chatId, hostname, credentialRevision) {
+        chatId != null && hostname != null && credentials.has(chatId, hostname)
+    }
     LaunchedEffect(running, cloudflare) {
         if (!cloudflare) localUrl = withContext(Dispatchers.IO) { store.localUrl() }
     }
@@ -136,14 +153,32 @@ private fun ServerDialog(
             error = "Enter an HTTPS domain or subdomain."
             return
         }
+        val supplied = token.trim()
+        if (cloudflare && supplied.isNotEmpty() && !TunnelCredentials.validToken(supplied)) {
+            error = "Paste only the connector token, not a shell command."
+            return
+        }
+        if (cloudflare && start && supplied.isEmpty() && !tokenSaved) {
+            error = "Enter your Cloudflare connector token first."
+            return
+        }
         busy = true
         error = null
         scope.launch {
             val result = runCatching {
-                withContext(Dispatchers.IO) { recovery.configure(chatId, cloudflare, normalized ?: store.domain) }
+                withContext(Dispatchers.IO) {
+                    recovery.configure(chatId, cloudflare, normalized ?: store.domain)
+                    if (cloudflare && supplied.isNotEmpty()) {
+                        credentials.save(chatId, requireNotNull(normalized), supplied)
+                    }
+                }
+                token = ""
+                credentialRevision++
+
                 if (start) ShareServerService.start(context)
             }
             busy = false
+            if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!
             if (result.isFailure) error = "Could not save or start the sharing server."
             else if (!start) onClose()
         }
@@ -172,7 +207,48 @@ private fun ServerDialog(
                 if (cloudflare) {
                     OutlinedTextField(domain, { domain = it }, label = { Text("Public hostname") },
                         singleLine = true, enabled = chatId != null && !running && !busy)
-                    Text("Point a Cloudflare Tunnel running on this device to http://127.0.0.1:${ShareStore.PORT}. Add your hostname as the published application route.")
+                    Text("Cloudflare: $tunnelStatus")
+                    OutlinedTextField(
+                        token, { token = it }, label = {
+                            Text(if (tokenSaved) "Replace saved connector token" else "Cloudflare connector token")
+                        }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        enabled = chatId != null && !running && !busy
+                    )
+                    Text(if (tokenSaved) "Token saved securely on this phone." else
+                        "Paste the token from your existing Cloudflare Tunnel. It is not backed up.")
+                    if (tokenSaved && chatId != null && hostname != null) {
+                        TextButton(enabled = !running && !busy, onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { credentials.forget(chatId, hostname) }
+                                token = ""
+                                credentialRevision++
+                            }
+                        }) { Text("Forget token") }
+                    }
+                    Text("Cloudflare public hostname route: http://127.0.0.1:${ShareStore.PORT}. TeleDrive runs the native connector itself.")
+                    TextButton(onClick = { terminalOpen = !terminalOpen }) {
+                        Text(if (terminalOpen) "Hide tunnel terminal" else "Open tunnel terminal")
+                    }
+                    if (terminalOpen) {
+                        Text("TeleDrive tunnel terminal", fontFamily = FontFamily.Monospace)
+                        Text((listOf("Server: $status", "Tunnel: $tunnelStatus") +
+                            consoleLines.takeLast(20)).joinToString("\n"), fontFamily = FontFamily.Monospace)
+                        OutlinedTextField(command, { command = it }, label = { Text("Command (help)") },
+                            singleLine = true, enabled = !busy)
+                        TextButton(enabled = !busy, onClick = {
+                            val input = command.trim().lowercase()
+                            command = ""
+                            when (input) {
+                                "help" -> TunnelConsole.log("Commands: connect, disconnect, status, logs, clear, help")
+                                "connect", "start", "cloudflared tunnel run" -> if (running) TunnelConsole.log("Server already running.") else save(true)
+                                "disconnect", "stop", "cloudflared tunnel stop" -> ShareServerService.stop(context)
+                                "status" -> TunnelConsole.log("Server: $status; Tunnel: $tunnelStatus")
+                                "logs" -> TunnelConsole.log("Showing recent connector events.")
+                                "clear" -> TunnelConsole.clear()
+                                else -> TunnelConsole.log("Unknown command. Type help. Commands are not sent to a shell.")
+                            }
+                        }) { Text("Run command") }
+                    }
                 } else {
                     Text(localUrl ?: "Connect to a local network to get an address.")
                     Text("Recipients need access to the same local network.")
@@ -189,7 +265,7 @@ private fun ServerDialog(
                         requestLocalNetwork.launch(localPermission)
                     else -> save(start = true)
                 }
-            }) { Text(if (running) "Stop server" else "Start server") }
+            }) { Text(if (running) "Stop server" else if (cloudflare) "Connect tunnel" else "Start server") }
         },
         dismissButton = {
             TextButton(enabled = !busy, onClick = {

@@ -38,6 +38,14 @@ jobs:
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - name: Build Android Cloudflare connector
+        run: bash native/build-cloudflared.sh arm64-v8a
+
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
 

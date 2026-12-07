@@ -76,7 +76,9 @@ android {
     }
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // cloudflared is an executable PIE; Android must extract it to nativeLibraryDir.
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libcloudflared.so"
         }
     }
 }

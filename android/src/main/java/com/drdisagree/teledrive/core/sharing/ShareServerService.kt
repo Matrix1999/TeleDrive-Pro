@@ -11,11 +11,13 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.drdisagree.teledrive.R
 import com.drdisagree.teledrive.core.common.AppNotifications
+import com.drdisagree.teledrive.core.crypto.CredentialCipher
 import com.drdisagree.teledrive.core.media.MediaSourceFactory
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +37,8 @@ internal class ShareServerService : Service() {
     private val notifications: AppNotifications by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var server: ShareHttpServer? = null
+    private val cipher: CredentialCipher by inject()
+    private var tunnel: NativeTunnel? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,6 +67,21 @@ internal class ShareServerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val token = if (store.cloudflare) {
+            if (!File(applicationInfo.nativeLibraryDir, "libcloudflared.so").canExecute()) {
+                state.value = "This APK is missing the native Cloudflare connector."
+                TunnelConsole.status("Connector not installed")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            runCatching { TunnelCredentials(this, cipher).read(chatId, store.domain) }.getOrNull()
+                ?: run {
+                    state.value = "Enter your Cloudflare connector token first."
+                    TunnelConsole.status("Token required")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+        } else null
         val listener = ServerSocket()
         try {
             listener.reuseAddress = true
@@ -81,6 +100,11 @@ internal class ShareServerService : Service() {
         scope.launch(Dispatchers.IO) {
             http.accept()
         }
+        if (token != null) {
+            val connector = NativeTunnel(applicationContext)
+            tunnel = connector
+            scope.launch(Dispatchers.IO) { connector.run(token) }
+        }
         scope.launch {
             telegram.authState.collect { auth ->
                 if (auth != TelegramAuthState.Ready) stopSelf()
@@ -95,6 +119,8 @@ internal class ShareServerService : Service() {
     }
 
     override fun onDestroy() {
+        tunnel?.close()
+        tunnel = null
         runCatching { server?.close() }
         scope.cancel()
         if (state.value == RUNNING) state.value = STOPPED

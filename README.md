@@ -249,12 +249,24 @@ revocation require Telegram connectivity and are confirmed only after upload.
 On a replacement phone, sign into the same Telegram account, choose the
 existing drive, restore the encryption key with your passphrase in Security
 settings, and let sharing recovery finish. If needed, tap **Retry recovery**
-in Sharing server. Reconnect your existing Cloudflare Tunnel using its
-private connector token, then start the sharing server. Existing unexpired,
+in Sharing server. Paste the existing Cloudflare connector token in Sharing server and tap
+Connect tunnel. TeleDrive starts its bundled Android-native cloudflared
+connector and the local sharing server; no Termux or root is needed. Existing unexpired,
 unrevoked links use the original hostname and token. Local-network links
 still depend on the phone's current IP address.
 
-Tunnel credentials are never included in the journal or app. Each user
+Tunnel credentials are never included in the journal, APK or Git repository.
+They are stored only on the current device, encrypted by Android Keystore
+and excluded from device backup. The optional in-app tunnel terminal supports
+connect, disconnect, status, logs, clear and help. It intentionally does not
+expose a general-purpose shell or raw connector output. The foreground service
+retries interrupted connections while running; stopping it or signing out
+terminates the connector. If Android kills the app, reopen it and reconnect.
+
+For self-builds, run `bash native/build-cloudflared.sh arm64-v8a` using Go 1.26.8
+and an Android NDK before assembling the Android APK. CI builds the connector
+for the selected APK architectures. Cloudflared is built from the pinned
+upstream Apache-2.0 source; its license is packaged in the APK. Each user
 configures their own hostname. Share from one active Android host at a time;
 stop the old server before transferring the tunnel to a new device. Settings
 and link recovery are scoped to the selected drive. Keep the internal

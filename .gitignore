@@ -9,3 +9,6 @@ build/
 .cxx
 local.properties
 .kotlin
+
+# Generated Android-native cloudflared executables
+/android/src/main/jniLibs/*/libcloudflared.so
