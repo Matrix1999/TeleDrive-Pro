@@ -23,6 +23,7 @@ data class OnboardingUiState(
     val channels: List<DriveChannel> = emptyList(),
     val selectedChatId: Long? = null,
     val channelCreated: Boolean = false,
+    val driveSearchEmpty: Boolean = false,
     val backupDcim: Boolean = true,
     val cameraFolderAvailable: Boolean = true,
     val backupConditionsAvailable: Boolean = true,

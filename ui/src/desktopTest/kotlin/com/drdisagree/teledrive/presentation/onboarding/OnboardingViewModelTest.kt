@@ -63,6 +63,25 @@ class OnboardingViewModelTest {
         assertEquals(OnboardingStep.CHANNEL_SELECT, state.step)
         assertNotNull(state.error)
         assertEquals(0, channels.createCalls)
+        viewModel.createDriveManually()
+        advanceUntilIdle()
+        assertEquals(0, channels.createCalls)
+    }
+
+    @Test
+    fun `empty lookup requires explicit creation and a fresh check`() = runTest(dispatcher) {
+        val auth = FakeAuth()
+        val channels = FakeChannels(AppResult.Success(emptyList()))
+        val vm = OnboardingViewModel(auth, unused(), unused(), unused(), channels, unused(), FakeCapabilities)
+        auth.state.value = TelegramAuthState.Ready
+        advanceUntilIdle()
+        assertEquals(true, vm.uiState.value.driveSearchEmpty)
+        assertEquals(0, channels.createCalls)
+        channels.refreshResult = AppResult.Failure(AppError.TelegramError(408, "Still syncing"))
+        vm.createDriveManually()
+        advanceUntilIdle()
+        assertEquals(0, channels.createCalls)
+        assertEquals(false, vm.uiState.value.driveSearchEmpty)
     }
 
     private class FakeAuth : TelegramAuthRepository by unused() {
@@ -71,7 +90,7 @@ class OnboardingViewModelTest {
     }
 
     private class FakeChannels(
-        private val refreshResult: AppResult<List<DriveChannel>>
+        var refreshResult: AppResult<List<DriveChannel>>
     ) : ChannelRepository by unused() {
         var createCalls = 0
 

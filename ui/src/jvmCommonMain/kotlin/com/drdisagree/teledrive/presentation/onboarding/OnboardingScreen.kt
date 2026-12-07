@@ -353,6 +353,7 @@ fun OnboardingScreen(
                                 channels = state.channels,
                                 selectedChatId = state.selectedChatId,
                                 justCreated = state.channelCreated,
+                                driveSearchEmpty = state.driveSearchEmpty,
                                 working = state.working,
                                 error = state.error,
                                 onSelect = viewModel::selectChannel,
@@ -390,6 +391,7 @@ private fun ChannelSelectStep(
     channels: List<DriveChannel>,
     selectedChatId: Long?,
     justCreated: Boolean,
+    driveSearchEmpty: Boolean,
     working: Boolean,
     error: UiText?,
     onSelect: (Long) -> Unit,
@@ -400,14 +402,17 @@ private fun ChannelSelectStep(
     OnboardingPage(
         icon = Icons.Filled.CloudQueue,
         title = when {
-            channels.isEmpty() && error != null ->
-                stringResource(Res.string.onboarding_no_drive_yet)
+            working && channels.isEmpty() -> "Finding your Telegram drives"
+            channels.isEmpty() && error != null -> "Drive search incomplete"
+            channels.isEmpty() && driveSearchEmpty -> "No existing drive found"
 
             justCreated -> stringResource(Res.string.onboarding_drive_ready)
             else -> stringResource(Res.string.onboarding_choose_drive)
         },
         description = when {
-            channels.isEmpty() && error != null -> error.resolve()
+            working && channels.isEmpty() -> "Checking your existing private Telegram channels."
+            error != null -> error.resolve()
+            channels.isEmpty() && driveSearchEmpty -> "No verified TeleDrive channel was found. Create a drive only if this is a new setup."
 
             justCreated -> stringResource(Res.string.onboarding_drive_created_desc)
 
@@ -454,10 +459,8 @@ private fun ChannelSelectStep(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = stringResource(
-                            Res.string.onboarding_channel_files_in_channel,
-                            channel.remoteFileCount
-                        ),
+                        text = if (channel.remoteFileCount < 0) "Verified drive · files load after opening"
+                        else stringResource(Res.string.onboarding_channel_files_in_channel, channel.remoteFileCount),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -474,7 +477,7 @@ private fun ChannelSelectStep(
                 onClick = onRetry,
                 enabled = !working
             )
-            if (!working) {
+            if (!working && driveSearchEmpty) {
                 Spacer(Modifier.height(8.dp))
                 BigButton(
                     label = stringResource(Res.string.onboarding_create_new_drive),
@@ -483,6 +486,7 @@ private fun ChannelSelectStep(
             }
             return@OnboardingPage
         }
+        if (!working) TextButton(onClick = onRetry) { Text("Search for more drives") }
         BigButton(
             label = stringResource(
                 if (working) Res.string.onboarding_opening else Res.string.onboarding_continue

@@ -248,6 +248,7 @@ It requires confirmation and no active transfers.
 
 ## TeleDrive Pro appearance
 
+Fresh installs use Arctic White. Existing saved theme choices are retained.
 Open **Settings → Appearance** to select Crimson AMOLED, Arctic White,
 Midnight Slate, Ocean Blue, Emerald Green, Royal Violet, Golden Premium,
 Rose Pink or the system theme. Themes apply to the native interface and

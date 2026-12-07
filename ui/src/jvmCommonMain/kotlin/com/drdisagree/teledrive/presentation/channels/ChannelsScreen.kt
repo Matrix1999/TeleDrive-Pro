@@ -414,7 +414,7 @@ private fun channelSubtitle(channel: DriveChannel, encrypted: String?): String =
     if (encrypted != null) {
         append(encrypted)
     } else {
-        append(if (count == 1) "1 file" else "$count files")
+        append(if (count < 0) "File count available after opening" else if (count == 1) "1 file" else "$count files")
         if (channel.isIndexed) {
             append(" · ")
             append(Formatters.bytes(channel.storedBytes))

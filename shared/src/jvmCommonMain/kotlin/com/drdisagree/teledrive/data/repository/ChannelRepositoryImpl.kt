@@ -47,10 +47,8 @@ class ChannelRepositoryImpl(
     }
 
     override suspend fun refresh(): AppResult<List<DriveChannel>> = runTelegram {
-        val remote = discoverChannels()
-            ?: return@runTelegram AppResult.Failure(
-                AppError.TelegramError(DISCOVERY_TIMEOUT_CODE, "Telegram did not respond")
-            )
+        val knownIds = channelDao.all().map { it.chatId }
+        val remote = telegramClient.listStorageChannels(knownIds)
         val now = System.currentTimeMillis()
         for (channel in remote) {
             val known = channelDao.byId(channel.chatId)
@@ -68,52 +66,20 @@ class ChannelRepositoryImpl(
                 if (known.title != channel.title) {
                     channelDao.setTitle(channel.chatId, channel.title)
                 }
-                if (known.remoteFileCount != channel.documentCount) {
+                if (channel.documentCount >= 0 && known.remoteFileCount != channel.documentCount) {
                     channelDao.setRemoteFileCount(channel.chatId, channel.documentCount)
                 }
             }
             seedDefaultsOnce(channel.chatId)
-            refreshPhoto(channel.chatId)
+            if (channel.photoPath != null) channelDao.setPhotoPath(channel.chatId, channel.photoPath)
         }
         val activeId = settingsRepository.preferences.first().storageChatId
         if (activeId != null && channelDao.byId(activeId)?.lastOpenedAt == 0L) {
             channelDao.touch(activeId, now)
         }
-        val remoteIds = remote.map { it.chatId }.toSet()
-        channelDao.all()
-            .filter { it.chatId !in remoteIds && it.chatId != activeId }
-            .forEach { stale ->
-                if (telegramClient.chatExists(stale.chatId) == false) {
-                    SafeLog.w(TAG, "Dropping a drive no longer on the account #${stale.chatId}")
-                    forget(stale.chatId)
-                }
-            }
+        // Fast discovery can return partial results; never prune cached drives
+        // merely because they were not returned by this scan.
         AppResult.Success(channelDao.all().map { it.toDomain(activeId) })
-    }
-
-    /**
-     * Right after sign in TDLib has not loaded the chat list, so discovery retries until every
-     * known drive is found.
-     */
-    private suspend fun discoverChannels(): List<StorageChannel>? {
-        val knownIds = channelDao.all().map { it.chatId }
-        val found = withTimeoutOrNull(DISCOVERY_BUDGET_MS.milliseconds) {
-            var pass: List<StorageChannel> = emptyList()
-            repeat(DISCOVERY_ATTEMPTS) { attempt ->
-                pass = telegramClient.listStorageChannels(knownIds)
-                if (pass.isNotEmpty() && pass.map { it.chatId }.containsAll(knownIds)) {
-                    return@withTimeoutOrNull pass
-                }
-                if (attempt < DISCOVERY_ATTEMPTS - 1) delay(DISCOVERY_RETRY_MS.milliseconds)
-            }
-            pass
-        }
-        if (found == null) {
-            SafeLog.w(TAG, "Drive discovery ran out of time")
-            return null
-        }
-        if (found.isEmpty()) SafeLog.d(TAG, "No drive channels found on this account")
-        return found
     }
 
     override suspend fun refreshKnown(): AppResult<Unit> = runTelegram {

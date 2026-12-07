@@ -44,22 +44,9 @@ class ChannelsViewModel(
     }
 
     fun refresh() = run(UiText.Resource(Res.string.channels_looking_for_drives)) {
-        val pruned = channelRepository.pruneDeleted()
-        if (pruned is AppResult.Success && pruned.value > 0) {
-            _messages.tryEmit(
-                UiText.Resource(Res.string.channels_removed_missing, pruned.value)
-            )
-        }
-        val result = channelRepository.refresh()
-        if (result is AppResult.Success && result.value.isEmpty()) {
-            channelRepository.create(DEFAULT_DRIVE_LABEL).let { created ->
-                if (created is AppResult.Success) {
-                    channelRepository.switchTo(created.value.chatId)
-                    _messages.tryEmit(UiText.Resource(Res.string.app_drive_recreated))
-                }
-            }
-        }
-        result
+        // Discovery should not wait for serial stale-channel checks or create
+        // another drive just because the remote list is temporarily empty.
+        channelRepository.refresh()
     }
 
     fun create(label: String) = run(UiText.Resource(Res.string.channels_creating_drive)) {

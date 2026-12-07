@@ -493,35 +493,17 @@ class TdLibTelegramClient(
     override suspend fun ensureStorageChat(knownChatId: Long?): Long =
         storageChatMutex.withLock {
             awaitAuthorized()
-            knownChatId?.let { candidate ->
-                if (isStorageChat(candidate)) {
-                    runCatching {
-                        val chat = send<TdApi.Chat>(TdApi.GetChat(candidate))
-                        SafeLog.d(TAG, "Using drive '${chat.title}' #$candidate")
-                    }
-                    return@withLock candidate
-                }
+            if (knownChatId != null) {
+                // Never silently switch a selected drive to another channel.
+                return@withLock validateDriveCandidate(knownChatId)?.chatId
+                    ?: throw TelegramException(404, "Selected Telegram drive is unavailable")
             }
-            repeat(DISCOVERY_ATTEMPTS) { attempt ->
-                findStorageChat()?.let { return@withLock it }
-                if (attempt < DISCOVERY_ATTEMPTS - 1) delay(DISCOVERY_RETRY_MS.milliseconds)
-            }
-            val chat = send(
-                TdApi.CreateNewSupergroupChat(
-                    STORAGE_CHAT_TITLE,
-                    false,
-                    true,
-                    STORAGE_CHAT_MARKER,
-                    null,
-                    0,
-                    false
-                )
-            )
-            SafeLog.d(TAG, "Created a new storage channel")
-            chat.id
+            val drives = listStorageChannels(emptyList())
+            if (drives.size == 1) drives.single().chatId
+            else throw TelegramException(409, "Select an existing Telegram drive or explicitly create one")
         }
 
-    override suspend fun createStorageChannel(label: String): StorageChannel {
+    override suspend fun createStorageChannel(label: String): StorageChannel = storageChatMutex.withLock {
         awaitAuthorized()
         val title = driveTitle(label)
         val chat = send(
@@ -536,7 +518,7 @@ class TdLibTelegramClient(
             )
         )
         SafeLog.d(TAG, "Created an additional storage channel")
-        return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
+        StorageChannel(chatId = chat.id, title = title, documentCount = 0)
     }
 
     override suspend fun editDocument(
@@ -676,197 +658,71 @@ class TdLibTelegramClient(
      * writes the marker back.
      */
     override suspend fun listStorageChannels(knownChatIds: List<Long>): List<StorageChannel> {
-        awaitAuthorized()
-
-        val known = validateCandidates(knownChatIds.toSet())
-        val knownIds = known.map { it.chatId }.toSet()
-
-        val candidates = LinkedHashSet<Long>()
-        runCatching { send(TdApi.SearchChatsOnServer(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        for (chatList in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
-            loadEveryChat(chatList)
-            runCatching { send(TdApi.GetChats(chatList, CHAT_LIST_LIMIT)) }
-                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        if (_authState.value != TelegramAuthState.Ready &&
+            withTimeoutOrNull(5_000L) { authState.first { it == TelegramAuthState.Ready } } == null) {
+            throw TelegramException(408, "Telegram session is not ready")
         }
-        val discovered = validateCandidates(
-            candidates.filterNot { it in knownIds }.toSet()
+        return FastDriveDiscovery().find(
+            listOf(
+                FastDriveDiscovery.Source { publish -> publish(knownChatIds); true },
+                FastDriveDiscovery.Source { publish ->
+                    publish(discoveryRequest { send(TdApi.SearchChats(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }.chatIds.toList())
+                    true
+                },
+                FastDriveDiscovery.Source { publish ->
+                    publish(discoveryRequest { send(TdApi.SearchChatsOnServer(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }.chatIds.toList())
+                    true
+                },
+                FastDriveDiscovery.Source(exhaustive = true) { publish -> scanDriveList(TdApi.ChatListMain(), publish) },
+                FastDriveDiscovery.Source(exhaustive = true) { publish -> scanDriveList(TdApi.ChatListArchive(), publish) }
+            ),
+            ::validateDriveCandidate
         )
-        return (known + discovered)
-            .sortedByDescending { it.documentCount }
-            .also { found ->
-                SafeLog.d(TAG, "Discovered ${found.size} drives, ${known.size} already known")
+    }
+
+    private suspend fun validateDriveCandidate(chatId: Long): StorageChannel? {
+        val chat = discoveryRequest { send(TdApi.GetChat(chatId)) }
+        val type = chat.type as? TdApi.ChatTypeSupergroup ?: return null
+        if (!type.isChannel) return null
+        val group = discoveryRequest { send(TdApi.GetSupergroup(type.supergroupId)) }
+        if (group.status !is TdApi.ChatMemberStatusCreator ||
+            !group.usernames?.activeUsernames.isNullOrEmpty()) return null
+        // Legacy titles are supported, including renamed TeleDrive labels. Only
+        // owned private channels with arbitrary titles need a full-info lookup.
+        if (!isDriveTitle(chat.title)) {
+            val description = discoveryRequest { send(TdApi.GetSupergroupFullInfo(type.supergroupId)) }.description
+            if (!description.contains(STORAGE_CHAT_MARKER)) return null
+        }
+        // Do not block discovery on three document-count searches or photo downloads.
+        return StorageChannel(chatId, chat.title, -1,
+            chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() })
+    }
+
+    private suspend fun scanDriveList(
+        list: TdApi.ChatList,
+        publish: suspend (List<Long>) -> Unit
+    ): Boolean {
+        val seen = hashSetOf<Long>()
+        suspend fun cached(): Int {
+            val ids = try {
+                discoveryRequest { send(TdApi.GetChats(list, CHAT_LIST_LIMIT)) }.chatIds
+            } catch (e: TelegramException) {
+                if (e.code == 404) longArrayOf() else throw e
             }
-    }
-
-    private suspend fun validateCandidates(candidates: Set<Long>): List<StorageChannel> =
-        candidates.mapNotNull { chatId ->
-            runCatching {
-                val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
-                val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                if (!type.isChannel) return@runCatching null
-                if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching null
-                if (!isDriveTitle(chat.title) && !hasStorageMarker(type.supergroupId)) {
-                    return@runCatching null
-                }
-                StorageChannel(
-                    chatId = chatId,
-                    title = chat.title,
-                    photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() },
-                    documentCount = documentCount(chatId)
-                )
-            }.getOrNull()
+            publish(ids.filter { seen.add(it) })
+            return ids.size
         }
-
-    /** User files only: the folder state and key backup documents are not counted. */
-    private suspend fun documentCount(chatId: Long): Int = runCatching {
-        val total = searchCount(chatId, "")
-        val internal = INTERNAL_DOCUMENT_NAMES.sumOf { name -> searchCount(chatId, name) }
-        (total - internal).coerceAtLeast(0)
-    }.getOrDefault(0)
-
-    private suspend fun searchCount(chatId: Long, query: String): Int = send(
-        TdApi.SearchChatMessages(
-            chatId,
-            null,
-            query,
-            null,
-            0,
-            0,
-            1,
-            TdApi.SearchMessagesFilterDocument()
-        )
-    ).totalCount
-
-    private suspend fun isStorageChat(chatId: Long): Boolean = runCatching {
-        val chat = send(TdApi.GetChat(chatId))
-        SafeLog.d(TAG, "Validating stored storage chat")
-        val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
-        if (!type.isChannel) return@runCatching false
-        val fullInfo = send(TdApi.GetSupergroupFullInfo(type.supergroupId))
-        if (fullInfo.description.contains(STORAGE_CHAT_MARKER)) return@runCatching true
-        if (!isDriveTitle(chat.title)) return@runCatching false
-        if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching false
-        writeMarker(chatId, fullInfo.description)
-        true
-    }.onFailure { SafeLog.d(TAG, "Stored storage chat rejected: ${it.message}") }
-        .getOrDefault(false)
-
-    private suspend fun isOwnPrivateChannel(supergroupId: Long): Boolean = runCatching {
-        val supergroup = send(TdApi.GetSupergroup(supergroupId))
-        supergroup.status is TdApi.ChatMemberStatusCreator &&
-                supergroup.usernames?.activeUsernames.isNullOrEmpty()
-    }.getOrDefault(false)
-
-    private suspend fun writeMarker(chatId: Long, description: String) {
-        if (description.contains(STORAGE_CHAT_MARKER)) return
-        val updated = if (description.isBlank()) {
-            STORAGE_CHAT_MARKER
-        } else {
-            description + MARKER_SEPARATOR + STORAGE_CHAT_MARKER
-        }
-        runCatching { send(TdApi.SetChatDescription(chatId, updated)) }
-            .onSuccess { SafeLog.d(TAG, "Restored storage marker on existing channel") }
-            .onFailure { SafeLog.w(TAG, "Could not restore storage marker", it) }
-    }
-
-    /**
-     * Server search finds the channel before the local chat list has synced, as happens right after
-     * sign in.
-     */
-    private suspend fun findStorageChat(): Long? {
-        val candidates = LinkedHashSet<Long>()
-
-        runCatching { send(TdApi.SearchChatsOnServer(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
-            .onFailure { SafeLog.d(TAG, "Server chat search failed: ${it.message}") }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        runCatching { send(TdApi.SearchChats(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
-            .onFailure { SafeLog.d(TAG, "Local chat search failed: ${it.message}") }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-
-        matchStorageChat(candidates)?.let { return it }
-
-        for (chatList in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
-            loadEveryChat(chatList)
-            runCatching { send(TdApi.GetChats(chatList, CHAT_LIST_LIMIT)) }
-                .onFailure { SafeLog.d(TAG, "Chat list read failed: ${it.message}") }
-                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        }
-        SafeLog.d(TAG, "Storage chat scan checked ${candidates.size} chats")
-        return matchStorageChat(candidates) ?: adoptStorageChat(candidates)
-    }
-
-    /**
-     * Filtering by title first keeps full info requests to a handful, instead of hundreds that
-     * would trip flood limits.
-     */
-    private suspend fun matchStorageChat(chatIds: Collection<Long>): Long? {
-        val titled = chatIds.mapNotNull { chatId ->
-            runCatching {
-                val chat = send(TdApi.GetChat(chatId))
-                val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                if (!type.isChannel || chat.title != STORAGE_CHAT_TITLE) {
-                    null
-                } else {
-                    chatId to type.supergroupId
-                }
-            }.getOrNull()
-        }
-        if (titled.isEmpty()) return null
-        SafeLog.d(TAG, "Found ${titled.size} channels named like the drive")
-
-        val marked = titled.filter { (_, supergroupId) -> hasStorageMarker(supergroupId) }
-        val usable = marked.ifEmpty {
-            titled.filter { (_, supergroupId) -> isOwnPrivateChannel(supergroupId) }
-        }
-        val chosen = usable.minByOrNull { it.second } ?: return null
-        if (marked.isEmpty()) {
-            val fullInfo = runCatching { send(TdApi.GetSupergroupFullInfo(chosen.second)) }
-                .getOrNull()
-            writeMarker(chosen.first, fullInfo?.description.orEmpty())
-        }
-        return chosen.first
-    }
-
-    private suspend fun hasStorageMarker(supergroupId: Long): Boolean = runCatching {
-        send(TdApi.GetSupergroupFullInfo(supergroupId)).description
-            .contains(STORAGE_CHAT_MARKER)
-    }.onFailure { SafeLog.d(TAG, "Channel description unavailable: ${it.message}") }
-        .getOrDefault(false)
-
-    /**
-     * TDLib loads pages in the background and answers 404 once done, so each page needs a moment to
-     * land.
-     */
-    private suspend fun loadEveryChat(chatList: TdApi.ChatList) {
-        var page = 0
-        while (page++ < MAX_CHAT_LIST_PAGES) {
-            val loaded = runCatching { send(TdApi.LoadChats(chatList, CHAT_LIST_PAGE)) }
-            if (loaded.isFailure) {
-                SafeLog.d(TAG, "Chat list page $page ended: ${loaded.exceptionOrNull()?.message}")
-                return
+        cached()
+        repeat(MAX_CHAT_LIST_PAGES) {
+            try {
+                discoveryRequest { send(TdApi.LoadChats(list, CHAT_LIST_PAGE)) }
+            } catch (e: TelegramException) {
+                if (e.code == 404) return cached() < CHAT_LIST_LIMIT
+                throw e
             }
-            delay(CHAT_LIST_SETTLE_MS.milliseconds)
+            cached()
         }
-    }
-
-    /** Only an own private channel with the drive title is adopted. */
-    private suspend fun adoptStorageChat(chatIds: Collection<Long>): Long? {
-        for (chatId in chatIds) {
-            val adopted = runCatching {
-                val chat = send(TdApi.GetChat(chatId))
-                if (chat.title != STORAGE_CHAT_TITLE) return@runCatching null
-                val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                if (!type.isChannel) return@runCatching null
-                if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching null
-                val fullInfo = send(TdApi.GetSupergroupFullInfo(type.supergroupId))
-                writeMarker(chatId, fullInfo.description)
-                SafeLog.d(TAG, "Adopted existing storage channel")
-                chatId
-            }.getOrNull()
-            if (adopted != null) return adopted
-        }
-        return null
+        return false
     }
 
     override fun uploadDocument(
@@ -1415,7 +1271,7 @@ class TdLibTelegramClient(
         private const val CHAT_SEARCH_LIMIT = 50
         private const val CHAT_LIST_SETTLE_MS = 150L
         private const val CHAT_LIST_PAGE = 100
-        private const val CHAT_LIST_LIMIT = 1_000
+        private const val CHAT_LIST_LIMIT = 5_000
         private const val MAX_CHAT_LIST_PAGES = 50
         private val INTERNAL_DOCUMENT_NAMES = listOf(
             "teledrive.folders.json",

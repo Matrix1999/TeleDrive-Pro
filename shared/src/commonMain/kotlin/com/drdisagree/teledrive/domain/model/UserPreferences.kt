@@ -26,7 +26,7 @@ data class UserPreferences(
     val keyBackupCreated: Boolean = false,
     val folderOwnershipRepaired: Boolean = false,
 
-    val theme: AppTheme = AppTheme.CRIMSON,
+    val theme: AppTheme = AppTheme.LIGHT,
     val homeEmblem: HomeEmblem = HomeEmblem.CRIMSON,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,

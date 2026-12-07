@@ -274,16 +274,26 @@ class OnboardingViewModel(
 
     fun createDriveManually() {
         val state = _uiState.value
-        if (state.working || state.step != OnboardingStep.CHANNEL_SELECT || state.channels.isNotEmpty()) return
+        if (state.working || state.step != OnboardingStep.CHANNEL_SELECT || !state.driveSearchEmpty || state.channels.isNotEmpty()) return
         _uiState.update { it.copy(working = true, error = null) }
-        viewModelScope.launch { createDrive() }
+        viewModelScope.launch {
+            // Recheck immediately before the explicit creation. An earlier empty
+            // scan or a timed-out create must not cause a duplicate channel.
+            when (val result = channelRepository.refresh()) {
+                is AppResult.Failure -> showDriveFailure(result.error)
+                is AppResult.Success -> if (result.value.isEmpty()) createDrive() else showDrives(result.value)
+            }
+        }
     }
 
     private suspend fun loadOrCreateDrive() {
+        _uiState.update { it.copy(step = OnboardingStep.CHANNEL_SELECT, working = true, driveSearchEmpty = false) }
         when (val result = channelRepository.refresh()) {
             is AppResult.Failure -> showDriveFailure(result.error)
             is AppResult.Success -> {
-                if (result.value.isEmpty()) createDrive() else showDrives(result.value)
+                if (result.value.isEmpty()) {
+                    _uiState.update { it.copy(working = false, error = null, driveSearchEmpty = true) }
+                } else showDrives(result.value)
             }
         }
     }
@@ -301,6 +311,7 @@ class OnboardingViewModel(
                 step = OnboardingStep.CHANNEL_SELECT,
                 channels = channels,
                 channelCreated = created,
+                driveSearchEmpty = false,
                 selectedChatId = channels.firstOrNull { channel -> channel.isActive }?.chatId
                     ?: channels.firstOrNull()?.chatId,
                 error = null,
@@ -318,8 +329,7 @@ class OnboardingViewModel(
         _uiState.update {
             it.copy(
                 step = OnboardingStep.CHANNEL_SELECT,
-                channels = emptyList(),
-                selectedChatId = null,
+                driveSearchEmpty = false,
                 channelCreated = false,
                 error = error.toUiText(),
                 working = false
@@ -336,9 +346,13 @@ class OnboardingViewModel(
         }
         _uiState.update { it.copy(working = true) }
         viewModelScope.launch {
-            channelRepository.switchTo(chatId, index = false)
-            _uiState.update { it.copy(working = false) }
-            advancePastChannel()
+            when (val result = channelRepository.switchTo(chatId, index = false)) {
+                is AppResult.Success -> {
+                    _uiState.update { it.copy(working = false) }
+                    advancePastChannel()
+                }
+                is AppResult.Failure -> showDriveFailure(result.error)
+            }
         }
     }
 
