@@ -28,6 +28,7 @@ data class OnboardingUiState(
     val backupConditionsAvailable: Boolean = true,
     val backupPictures: Boolean = true,
     val backupMovies: Boolean = false,
+    val customBackupFolders: Set<String> = emptySet(),
     val autoBackupEnabled: Boolean = true,
     val wifiOnly: Boolean = false,
     val finishing: Boolean = false

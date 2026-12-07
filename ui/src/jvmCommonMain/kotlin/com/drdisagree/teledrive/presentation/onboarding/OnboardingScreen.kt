@@ -120,7 +120,11 @@ import com.drdisagree.teledrive.presentation.platform.LocalPermissionRequester
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalSystemScreens
 import com.drdisagree.teledrive.presentation.platform.LocalTelegramLinkOpener
+import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
+import com.drdisagree.teledrive.presentation.platform.PickResult
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.settings_add_another_folder
+import com.drdisagree.teledrive.resources.settings_folder_unreadable
 import com.drdisagree.teledrive.resources.app_name
 import com.drdisagree.teledrive.resources.backup
 import com.drdisagree.teledrive.resources.common_try_again
@@ -355,6 +359,7 @@ fun OnboardingScreen(
                                 onDcim = viewModel::setBackupDcim,
                                 onPictures = viewModel::setBackupPictures,
                                 onMovies = viewModel::setBackupMovies,
+                                onCustomFolder = viewModel::setCustomBackupFolder,
                                 onAutoBackup = viewModel::setAutoBackup,
                                 onWifiOnly = viewModel::setWifiOnly,
                                 onFinish = viewModel::finishSetup,
@@ -1405,11 +1410,14 @@ private fun BackupSetupStep(
     onDcim: (Boolean) -> Unit,
     onPictures: (Boolean) -> Unit,
     onMovies: (Boolean) -> Unit,
+    onCustomFolder: (String, Boolean) -> Unit,
     onAutoBackup: (Boolean) -> Unit,
     onWifiOnly: (Boolean) -> Unit,
     onFinish: () -> Unit,
     finishing: Boolean
 ) {
+    val folderPicker = LocalFolderPicker.current
+    var folderUnreadable by remember { mutableStateOf(false) }
     OnboardingPage(
         icon = Icons.Filled.CloudDone,
         title = stringResource(Res.string.backup),
@@ -1425,6 +1433,33 @@ private fun BackupSetupStep(
             onPictures
         )
         ToggleCard(stringResource(Res.string.onboarding_toggle_movies), state.backupMovies, onMovies)
+        state.customBackupFolders.forEach { path ->
+            ToggleCard(path, true) { checked -> onCustomFolder(path, checked) }
+        }
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !finishing,
+            onClick = {
+                folderPicker.pick { result ->
+                    when (result) {
+                        is PickResult.Picked -> {
+                            folderUnreadable = false
+                            onCustomFolder(result.path, true)
+                        }
+                        is PickResult.Unreadable -> folderUnreadable = true
+                        is PickResult.Canceled -> Unit
+                    }
+                }
+            }
+        ) {
+            Text(stringResource(Res.string.settings_add_another_folder))
+        }
+        if (folderUnreadable) {
+            Text(
+                text = stringResource(Res.string.settings_folder_unreadable),
+                color = MaterialTheme.colorScheme.error
+            )
+        }
         Spacer(Modifier.height(16.dp))
         SectionLabel(stringResource(Res.string.onboarding_section_behavior))
         ToggleCard(

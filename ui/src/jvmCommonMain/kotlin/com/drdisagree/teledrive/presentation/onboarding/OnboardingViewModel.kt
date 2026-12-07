@@ -362,6 +362,14 @@ class OnboardingViewModel(
 
     fun setBackupMovies(enabled: Boolean) = _uiState.update { it.copy(backupMovies = enabled) }
 
+    fun setCustomBackupFolder(path: String, selected: Boolean) {
+        _uiState.update { state ->
+            if (state.finishing) state else state.copy(
+                customBackupFolders = if (selected) state.customBackupFolders + path else state.customBackupFolders - path
+            )
+        }
+    }
+
     fun setAutoBackup(enabled: Boolean) = _uiState.update { it.copy(autoBackupEnabled = enabled) }
 
     fun setWifiOnly(enabled: Boolean) = _uiState.update { it.copy(wifiOnly = enabled) }
@@ -374,6 +382,10 @@ class OnboardingViewModel(
                 if (state.backupDcim) standardFolderPaths.camera?.let(::add)
                 if (state.backupPictures) standardFolderPaths.pictures?.let(::add)
                 if (state.backupMovies) standardFolderPaths.movies?.let(::add)
+                addAll(state.customBackupFolders)
+            }
+            settingsRepository.preferences.first().storageChatId?.let { chatId ->
+                channelRepository.setBackupFolders(chatId, folders)
             }
             settingsRepository.update {
                 it.copy(
@@ -391,9 +403,6 @@ class OnboardingViewModel(
             )
             syncRepository.fullResync()
             channelRepository.refresh()
-            settingsRepository.preferences.first().storageChatId?.let { chatId ->
-                channelRepository.setBackupFolders(chatId, folders)
-            }
             _uiState.update { it.copy(step = OnboardingStep.DONE, finishing = false) }
         }
     }
