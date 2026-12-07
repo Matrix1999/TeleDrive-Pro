@@ -99,7 +99,8 @@ class FilesViewModel(
     private val fileImporter: FileImporter,
     private val pendingShare: PendingShare,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val clipboard: FileClipboard
+    private val clipboard: FileClipboard,
+    private val cloudBackupDeletion: com.drdisagree.teledrive.data.repository.CloudBackupDeletion
 ) : ViewModel() {
 
     private val folderId: String? = savedStateHandle.toRoute<Route.Files>().folderId
@@ -173,6 +174,7 @@ class FilesViewModel(
             FileQuerySpec(
                 folderId = folderId,
                 filterByFolder = true,
+                remoteOnly = prefs.cloudOnlyBrowsing,
                 showHidden = folder?.isHidden == true,
                 showArchived = folder?.isArchived == true,
                 sortField = prefs.sortField,
@@ -234,6 +236,7 @@ class FilesViewModel(
             sortField = prefs.sortField,
             sortDirection = prefs.sortDirection,
             showHidden = prefs.showHiddenFiles,
+            cloudOnlyBrowsing = prefs.cloudOnlyBrowsing,
             loaded = true,
             capabilities = capabilities
         )
@@ -398,6 +401,29 @@ class FilesViewModel(
         }
     }
 
+    fun deleteCloudBackups(all: Boolean = false) {
+        if (_working.value != null) return
+        val ids = selection.value
+        val folders = folderSelection.value
+        _working.value = UiText.Plain("Deleting Telegram backups…")
+        viewModelScope.launch {
+            try {
+                val result = withContext(NonCancellable) {
+                    cloudBackupDeletion.remove(ids, folders, all)
+                }
+                val summary = "Deleted ${result.removed} Telegram backups; ${result.failed} failed. Phone files unchanged."
+                _messages.tryEmit(UiText.Plain(result.message?.let { "$summary $it" } ?: summary))
+                if (result.removed > 0) clearSelection()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _messages.tryEmit(UiText.Plain("Cloud deletion interrupted. Check the drive before retrying. Phone files unchanged."))
+            } finally {
+                _working.value = null
+            }
+        }
+    }
+
     fun trashSelected() {
         val ids = selection.value.toList()
         val folderIds = folderSelection.value.toList()
@@ -430,6 +456,34 @@ class FilesViewModel(
                 }
             )
         }
+    }
+
+    fun toggleCloudOnly() {
+        viewModelScope.launch {
+            clearSelection()
+            settingsRepository.update { it.copy(cloudOnlyBrowsing = !it.cloudOnlyBrowsing) }
+        }
+    }
+
+    fun restoreAllCloudFiles() {
+        viewModelScope.launch {
+            if (settingsRepository.preferences.first().storageChatId == null) {
+                _messages.tryEmit(UiText.Plain("Select your Telegram drive first."))
+                return@launch
+            }
+            val ids = fileRepository.fileIds(FileQuerySpec(remoteOnly = true, showHidden = true, showArchived = true))
+            queueDownloads(ids)
+        }
+    }
+
+    private suspend fun queueDownloads(ids: List<String>) {
+        if (ids.isEmpty()) {
+            _messages.tryEmit(UiText.Resource(Res.string.message_nothing_to_download))
+            return
+        }
+        var failures = 0
+        ids.distinct().forEach { if (transferRepository.enqueueDownload(it) is AppResult.Failure) failures++ }
+        _messages.tryEmit(UiText.Plain("Queued ${ids.distinct().size - failures} downloads · $failures unavailable. See Transfers; files are saved to phone storage."))
     }
 
     fun downloadSelected() {

@@ -215,8 +215,8 @@ fun main(args: Array<String>) {
             val systemDark = systemDarkTheme()
             val darkTitleBar = when (theme) {
                 AppTheme.LIGHT -> false
-                AppTheme.DARK -> true
                 AppTheme.SYSTEM -> systemDark
+                else -> true
             }
             LaunchedEffect(darkTitleBar) { WindowsTitleBar.setDark(window, darkTitleBar) }
             CompositionLocalProvider(LocalFullscreenController provides fullscreenController) {

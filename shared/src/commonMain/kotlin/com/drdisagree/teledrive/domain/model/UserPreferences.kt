@@ -26,7 +26,8 @@ data class UserPreferences(
     val keyBackupCreated: Boolean = false,
     val folderOwnershipRepaired: Boolean = false,
 
-    val theme: AppTheme = AppTheme.SYSTEM,
+    val theme: AppTheme = AppTheme.CRIMSON,
+    val homeEmblem: HomeEmblem = HomeEmblem.CRIMSON,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
     val viewMode: ViewMode = ViewMode.GRID,
@@ -38,6 +39,7 @@ data class UserPreferences(
     val showHiddenFiles: Boolean = true,
     val showArchivedFiles: Boolean = true,
     val showRecentFiles: Boolean = true,
+    val cloudOnlyBrowsing: Boolean = true,
     val linkPreviews: Boolean = true,
     val textPreviewScale: Float = 1f,
 

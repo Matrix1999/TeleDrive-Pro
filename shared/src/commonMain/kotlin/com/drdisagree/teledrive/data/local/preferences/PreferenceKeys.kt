@@ -36,6 +36,8 @@ object PreferenceKeys {
     val FOLDER_OWNERSHIP_REPAIRED = booleanPreferencesKey("folder_ownership_repaired")
 
     val THEME = stringPreferencesKey("theme")
+    val CLOUD_ONLY_BROWSING = booleanPreferencesKey("cloud_only_browsing")
+    val HOME_EMBLEM = stringPreferencesKey("home_emblem")
     val LANGUAGE = stringPreferencesKey("language")
     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
     val VIEW_MODE = stringPreferencesKey("view_mode")

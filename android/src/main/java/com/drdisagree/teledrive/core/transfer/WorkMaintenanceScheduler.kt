@@ -104,6 +104,6 @@ class WorkMaintenanceScheduler(
 
     private companion object {
         /** Fast path is the media trigger; this is the floor under it. */
-        const val SWEEP_INTERVAL_MINUTES = 60L
+        const val SWEEP_INTERVAL_MINUTES = 15L
     }
 }

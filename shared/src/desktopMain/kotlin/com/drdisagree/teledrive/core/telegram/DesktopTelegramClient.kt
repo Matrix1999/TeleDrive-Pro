@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.telegram
 
+import com.drdisagree.teledrive.core.files.namedUpload
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.common.runCatchingCancellable
 import com.drdisagree.teledrive.core.files.AppStoragePaths
@@ -865,6 +866,12 @@ class DesktopTelegramClient(
         mimeType: String,
         caption: String,
         thumbnailPath: String?
+    ): Flow<TelegramUploadEvent> = namedUpload(localPath, fileName, storagePaths.cacheDir) { namedPath ->
+        uploadNamedDocument(chatId, namedPath, caption, thumbnailPath)
+    }
+
+    private fun uploadNamedDocument(
+        chatId: Long, localPath: String, caption: String, thumbnailPath: String?
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)

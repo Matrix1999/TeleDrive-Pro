@@ -71,6 +71,9 @@ interface TransferDao {
     )
     fun observeCompleted(limit: Int): Flow<List<TransferEntity>>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM transfers WHERE state IN ('QUEUED','RUNNING','PAUSED'))")
+    suspend fun hasUnfinishedWork(): Boolean
+
     @Query("SELECT COUNT(*) FROM transfers WHERE state = :state")
     fun observeCountByState(state: TransferState): Flow<Int>
 
@@ -120,6 +123,9 @@ interface TransferDao {
            WHERE type = 'DOWNLOAD' AND fileId IS NOT NULL AND state IN ('QUEUED', 'RUNNING')"""
     )
     fun observeActiveDownloads(): Flow<List<TransferEntity>>
+
+    @Query("UPDATE transfers SET displayName = :name WHERE fileId = :fileId")
+    suspend fun refreshDisplayName(fileId: String, name: String)
 
     @Query("UPDATE transfers SET localPath = :localPath WHERE id = :id")
     suspend fun setLocalPath(id: String, localPath: String?)

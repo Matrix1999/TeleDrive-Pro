@@ -38,6 +38,8 @@ import com.drdisagree.teledrive.domain.repository.TrashRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -126,6 +128,10 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
             folderOwnershipRepair.refileStrayFiles()
             publishScheduler.kick()
             trashRepository.repairTrashTree()
+            settingsRepository.preferences.map { prefs ->
+                listOf(prefs.autoBackupEnabled, prefs.backupIntervalHours, prefs.backupWifiOnly,
+                    prefs.backupChargingOnly, prefs.instantBackupEnabled, prefs.updateCheckEnabled)
+            }.distinctUntilChanged().collect {
             val prefs = settingsRepository.preferences.first()
             maintenanceScheduler.scheduleAll(
                 backupEnabled = prefs.autoBackupEnabled && prefs.backupIntervalHours > 0,
@@ -135,6 +141,7 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
                 instantBackup = prefs.instantBackupEnabled,
                 updateChecks = prefs.updateCheckEnabled
             )
+            }
         }
     }
 }

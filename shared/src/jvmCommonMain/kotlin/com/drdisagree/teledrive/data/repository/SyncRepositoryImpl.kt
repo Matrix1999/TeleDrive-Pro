@@ -6,6 +6,7 @@ import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
 import com.drdisagree.teledrive.core.sharing.ShareRecoveryManifest
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.files.FileNameUtils
 import com.drdisagree.teledrive.core.files.NoteStore
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.core.telegram.RemoteDocument
@@ -510,8 +511,12 @@ class SyncRepositoryImpl(
         }
         val folderTrashedAt = folderId?.let { folderDao.byId(it)?.trashedAt }
 
+        val recoveredName = if (manifest == null && existing != null && !existing.pendingPublish &&
+            !existing.isEncrypted && existing.partCount == 0 &&
+            isGeneratedName(existing.name) && document.fileName.isNotBlank() &&
+            !isGeneratedName(document.fileName)) FileNameUtils.sanitize(document.fileName) else null
         val name = local?.name?.takeIf { choice.keepsLocal { it.name } }
-            ?: manifest?.name ?: existing?.name
+            ?: manifest?.name ?: recoveredName ?: existing?.name
             ?: document.fileName.ifBlank { "file-${document.messageId}" }
         val mime = MimeTypes.effective(manifest?.mimeType ?: document.mimeType, name)
 
@@ -606,6 +611,7 @@ class SyncRepositoryImpl(
 
             existing != entity.keepingRemoteIdOf(existing) -> {
                 fileDao.upsert(entity)
+                if (existing.name != entity.name) transferDao.refreshDisplayName(entity.id, entity.name)
                 ReconcileResult.UPDATED
             }
 
@@ -638,6 +644,9 @@ class SyncRepositoryImpl(
     }
 
     companion object {
+        internal fun isGeneratedName(name: String): Boolean =
+            Regex("(?i)^(?:file[-_][0-9a-f]{6,}|photo_[0-9]+|[0-9a-f]{16,})(?:\\.[a-z0-9]{1,12})?$").matches(name)
+
         private const val TAG = "SyncRepository"
         private const val KEY_BACKUP_MARKER = "#teledrive-keybackup"
         private const val ICON_MARKER = "#teledrive-icon"

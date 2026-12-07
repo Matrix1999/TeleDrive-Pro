@@ -32,25 +32,27 @@ class AndroidFileImporter(
                 return ImportedFile(direct.absolutePath, direct.name, direct.length())
             }
         }
+        // A content provider can expose a meaningful DISPLAY_NAME while the
+        // underlying path is a generated storage alias.
+        val providerMetadata = runCatching { queryMetadata(uri) }.getOrNull()
         readablePath(uri)?.let { source ->
-            return ImportedFile(source.absolutePath, source.name, source.length())
+            val visibleName = providerMetadata?.first?.takeIf { it.isNotBlank() }?.let(FileNameUtils::sanitize) ?: source.name
+            return ImportedFile(source.absolutePath, visibleName, source.length())
         }
 
-        val metadata = queryMetadata(uri) ?: run {
+        val metadata = providerMetadata ?: run {
             SafeLog.w(TAG, "Import failed: the provider returned no metadata")
             return null
         }
-        val displayName = FileNameUtils.sanitize(metadata.first)
+        val displayName = FileNameUtils.sanitize(metadata.first.ifBlank { "unnamed" }).let { if (it == "." || it == "..") "unnamed" else it }
         val targetDir = File(ProfileRuntime.files(context), IMPORT_DIR).apply { mkdirs() }
 
-        val staged = File(targetDir, displayName)
-        if (staged.isFile && staged.length() == metadata.second && metadata.second > 0) {
-            return ImportedFile(staged.absolutePath, displayName, staged.length())
-        }
-
-        val existingNames = targetDir.list()?.toSet().orEmpty()
-        val stagingName = FileNameUtils.uniqueName(displayName) { it in existingNames }
-        val target = File(targetDir, stagingName)
+        val target = runCatching {
+            synchronized(importLock) {
+                val stagingName = FileNameUtils.uniqueName(displayName) { File(targetDir, it).exists() }
+                File(targetDir, stagingName).also { check(it.createNewFile()) }
+            }
+        }.getOrElse { return null }
 
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -99,10 +101,11 @@ class AndroidFileImporter(
             val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
             val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
             val size = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L
-            (name ?: uri.lastPathSegment ?: "file") to size
+            name.orEmpty() to size
         }
 
     companion object {
+        private val importLock = Any()
         private const val TAG = "FileImporter"
         private const val IMPORT_DIR = "imports"
     }

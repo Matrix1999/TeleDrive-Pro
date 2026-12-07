@@ -12,6 +12,7 @@ data class FileQuerySpec(
     val modifiedAfter: Long? = null,
     val modifiedBefore: Long? = null,
     val backedUpOnly: Boolean = false,
+    val remoteOnly: Boolean = false,
     val notBackedUpOnly: Boolean = false,
     val favoritesOnly: Boolean = false,
     val availableOfflineOnly: Boolean = false,

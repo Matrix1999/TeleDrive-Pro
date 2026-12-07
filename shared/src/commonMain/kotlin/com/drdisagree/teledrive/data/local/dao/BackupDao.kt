@@ -49,6 +49,9 @@ interface BackupDao {
     @Query("SELECT * FROM backup_records WHERE sourcePath = :sourcePath AND chatId IS :chatId")
     suspend fun recordByPath(sourcePath: String, chatId: Long?): BackupRecordEntity?
 
+    @Query("SELECT sourcePath FROM backup_records WHERE fileId IN (:fileIds) AND chatId = :chatId")
+    suspend fun sourcePathsForFiles(fileIds: List<String>, chatId: Long): List<String>
+
     @Query("DELETE FROM backup_records WHERE fileId IN (:fileIds)")
     suspend fun deleteRecordsForFiles(fileIds: List<String>)
 

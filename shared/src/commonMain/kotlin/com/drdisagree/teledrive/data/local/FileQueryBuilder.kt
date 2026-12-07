@@ -147,6 +147,7 @@ object FileQueryBuilder {
             where.append(" AND modifiedAt <= ?")
             args.add(it)
         }
+        if (spec.remoteOnly) where.append(" AND messageId IS NOT NULL AND chatId IS NOT NULL")
         if (spec.backedUpOnly) where.append(" AND backupState = 'BACKED_UP'")
         if (spec.notBackedUpOnly) where.append(" AND backupState != 'BACKED_UP'")
         if (spec.favoritesOnly) where.append(" AND isFavorite = 1")

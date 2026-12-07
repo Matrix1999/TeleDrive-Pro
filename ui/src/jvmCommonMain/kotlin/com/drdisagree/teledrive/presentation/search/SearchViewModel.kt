@@ -36,7 +36,8 @@ class SearchViewModel(
     private val fileRepository: FileRepository,
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
-    private val makeAvailableOffline: MakeAvailableOfflineUseCase
+    private val makeAvailableOffline: MakeAvailableOfflineUseCase,
+    private val settingsRepository: com.drdisagree.teledrive.domain.repository.SettingsRepository
 ) : ViewModel() {
 
     private val selection = MutableStateFlow<Set<String>>(emptySet())
@@ -49,9 +50,10 @@ class SearchViewModel(
 
     private val results = combine(
         query.debounce(250.milliseconds).distinctUntilChanged(),
-        filters
-    ) { text, filterValues -> text to filterValues }
-        .flatMapLatest { (text, filterValues) ->
+        filters,
+        settingsRepository.preferences
+    ) { text, filterValues, prefs -> Triple(text, filterValues, prefs.cloudOnlyBrowsing) }
+        .flatMapLatest { (text, filterValues, cloudOnly) ->
             if (text.isBlank() && filterValues.category == null &&
                 !filterValues.backedUpOnly && !filterValues.notBackedUpOnly &&
                 filterValues.minSizeMb == null
@@ -64,6 +66,7 @@ class SearchViewModel(
                         nameQuery = text.takeIf { it.isNotBlank() },
                         categories = filterValues.category?.let { listOf(it) } ?: emptyList(),
                         backedUpOnly = filterValues.backedUpOnly,
+                        remoteOnly = cloudOnly && !filterValues.notBackedUpOnly,
                         notBackedUpOnly = filterValues.notBackedUpOnly,
                         minSizeBytes = filterValues.minSizeMb?.let { it.toLong() * 1024 * 1024 },
                         showArchived = true,

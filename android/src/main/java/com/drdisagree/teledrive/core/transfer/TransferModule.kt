@@ -17,7 +17,7 @@ val transferModule = module {
     singleOf(::MediaTriggerScheduler)
     singleOf(::WorkTransferScheduler) bind TransferScheduler::class
     singleOf(::WorkBackupResumeScheduler) bind BackupResumeScheduler::class
-    single { MediaStoreWatcher(androidContext(), get(), lazy { get<BackupRepository>() }) }
+    single { MediaStoreWatcher(androidContext(), get(), lazy { get<BackupRepository>() }, lazy { get<com.drdisagree.teledrive.domain.repository.ChannelRepository>() }, lazy { get<com.drdisagree.teledrive.domain.repository.TelegramAuthRepository>() }) }
     workerOf(::BackupResumeWorker)
     workerOf(::CacheCleanupWorker)
     workerOf(::MediaSweepWorker)

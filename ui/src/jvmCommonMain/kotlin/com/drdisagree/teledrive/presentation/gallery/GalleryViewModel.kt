@@ -110,10 +110,11 @@ class GalleryViewModel(
         tab,
         sort,
         settingsRepository.preferences
-    ) { currentTab, (field, direction), _ ->
+    ) { currentTab, (field, direction), prefs ->
         FileQuerySpec(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
+            remoteOnly = prefs.cloudOnlyBrowsing,
             categories = when (currentTab) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)

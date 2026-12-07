@@ -60,7 +60,7 @@ class BackupRepositoryImpl(
     private val dispatchers: DispatcherProvider
 ) : BackupRepository {
 
-    private val scanLock = Mutex()
+    private val scanLock = BackupScanGate.mutex
 
     override fun observeActiveSession(): Flow<BackupSession?> =
         backupDao.observeActiveSession().map { it?.toDomain() }
@@ -76,6 +76,7 @@ class BackupRepositoryImpl(
         }
 
         val prefs = settingsRepository.preferences.first()
+        if (trigger != BackupTrigger.MANUAL && !prefs.autoBackupEnabled) return AppResult.Success(null)
         val activeChatId = prefs.storageChatId
         val folders = if (activeChatId != null) {
             channelRepository.activeBackupFolders(activeChatId)
@@ -105,10 +106,15 @@ class BackupRepositoryImpl(
                 SafeLog.w(TAG, "Backup folder cannot be read: $folderPath")
                 continue
             }
-            root.walkTopDown()
-                .onEnter { dir -> dir == root || !skipHidden || !isHiddenName(dir) }
-                .filter { it.isFile && it.length() > 0 }
-                .forEach { candidates.add(it) }
+            val canonicalRoot = runCatching { root.canonicalFile }.getOrNull() ?: continue
+            canonicalRoot.walkTopDown()
+                .onEnter { dir ->
+                    (dir == canonicalRoot || !skipHidden || !isHiddenName(dir)) &&
+                        runCatching { dir.canonicalFile == dir.absoluteFile }.getOrDefault(false)
+                }
+                .filter { it.isFile && it.canRead() && it.length() > 0 &&
+                    runCatching { it.canonicalFile == it.absoluteFile }.getOrDefault(false) }
+                .forEach { candidates.add(File(root, it.relativeTo(canonicalRoot).path)) }
         }
 
         if (candidates.isEmpty() && (unreadable > 0 || storageUnreadable())) {
@@ -119,7 +125,12 @@ class BackupRepositoryImpl(
         var skipped = 0
         val reasons = mutableMapOf<BackupDecision, Int>()
         val toBackup = mutableListOf<File>()
+        val visitedPaths = hashSetOf<String>()
         for (candidate in candidates) {
+            if (!visitedPaths.add(runCatching { candidate.canonicalPath }.getOrDefault(candidate.absolutePath))) continue
+            if (com.drdisagree.teledrive.domain.usecase.EvaluateExclusionsUseCase()(
+                    ExclusionCandidate(candidate.absolutePath, candidate.length(), MimeTypes.fromFileName(candidate.name), candidate.name.startsWith('.')),
+                    exclusions)) { skipped++; continue }
             if (backupDao.recordByPath(candidate.absolutePath, activeChatId) == null &&
                 (adoptLinkedUpload(candidate, activeChatId) ||
                         reviveTrashedUpload(candidate, activeChatId) ||

@@ -270,11 +270,15 @@ fun FilesScreen(
     var showCreateFolder by remember { mutableStateOf(false) }
     var confirmDeleteLocal by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showFileActions by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
     var showCopyPicker by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var confirmTrash by remember { mutableStateOf(false) }
+    var confirmCloudDelete by remember { mutableStateOf(false) }
+    var confirmAllCloudDelete by remember { mutableStateOf(false) }
+    var confirmRestoreAll by remember { mutableStateOf(false) }
     val uploadPicker = LocalMultiFilePicker.current
     val onPickUploads = {
         uploadPicker.pick { references ->
@@ -363,7 +367,7 @@ fun FilesScreen(
             if (state.folderInSelection || state.capabilities.canDownload) {
                 add(
                     MenuAction(
-                        label = stringResource(Res.string.common_download),
+                        label = "Download to phone storage",
                         icon = Icons.Filled.Download
                     ) { viewModel.downloadSelected() }
                 )
@@ -384,6 +388,9 @@ fun FilesScreen(
                     ) { confirmDeleteLocal = true }
                 )
             }
+            add(MenuAction(label = "Delete Telegram backups only", icon = Icons.Filled.DeleteOutline) {
+                confirmCloudDelete = true
+            })
             if (fileRevealer != null && revealPath != null) {
                 add(
                     MenuAction(
@@ -491,7 +498,10 @@ fun FilesScreen(
             label = stringResource(Res.string.note_new),
             icon = Icons.Filled.EditNote
         ) { onNewNote(state.folderId) }
-    )
+    ) + listOf(MenuAction(if (state.cloudOnlyBrowsing) "Show pending / local files" else "Show Telegram backups only", Icons.Filled.Storage) { viewModel.toggleCloudOnly() }) + if (state.folderId == null) listOf(MenuAction("Restore all to phone", Icons.Filled.Download) { confirmRestoreAll = true }, MenuAction(
+        label = "Delete all Telegram backups",
+        icon = Icons.Filled.DeleteOutline
+    ) { confirmAllCloudDelete = true }) else emptyList()
 
     val gridState = rememberLazyGridState()
     gridState.rememberPosition(viewModel.listPosition, state.folders.size + files.itemCount)
@@ -636,7 +646,7 @@ fun FilesScreen(
                     } else {
                         TopAppBar(
                             colors = liftedTopAppBarColors(lifted),
-                            title = { Text(stringResource(Res.string.files)) },
+                            title = { Text(if (state.cloudOnlyBrowsing) "Cloud files" else "All indexed files") },
                             navigationIcon = {
                                 onBack?.let {
                                     IconButton(onClick = it) {
@@ -658,11 +668,12 @@ fun FilesScreen(
                                         contentDescription = stringResource(Res.string.files_search)
                                     )
                                 }
-                                IconButton(onClick = { showCreateFolder = true }) {
-                                    Icon(
-                                        Icons.Filled.CreateNewFolder,
-                                        contentDescription = stringResource(Res.string.files_new_folder)
-                                    )
+                                Box {
+                                    IconButton(onClick = { showFileActions = true }) {
+                                        Icon(Icons.Filled.MoreVert, contentDescription = "File actions")
+                                    }
+                                    ActionMenu(expanded = showFileActions, onDismissRequest = { showFileActions = false },
+                                        actions = backgroundActions)
                                 }
                                 IconButton(onClick = { showSortMenu = true }) {
                                     Icon(
@@ -982,6 +993,28 @@ fun FilesScreen(
             confirmLabel = stringResource(Res.string.common_rename),
             onConfirm = viewModel::confirmRename,
             onDismiss = viewModel::dismissRename
+        )
+    }
+    if (confirmRestoreAll) {
+        ConfirmDialog(title = "Restore all cloud files?",
+            message = "Download all backed-up files in this drive, including hidden and archived files, to phone storage. Folder structure is preserved. Make sure you have enough free space.",
+            confirmLabel = "Restore all", destructive = false,
+            onConfirm = { confirmRestoreAll = false; viewModel.restoreAllCloudFiles() },
+            onDismiss = { confirmRestoreAll = false })
+    }
+    if (confirmCloudDelete || confirmAllCloudDelete) {
+        val all = confirmAllCloudDelete
+        ConfirmDialog(
+            title = if (all) "Delete all Telegram backups?" else "Delete selected Telegram backups?",
+            message = "This permanently removes the backed-up files in the current Telegram drive, including contents of selected folders. Phone files are not deleted. Cloud-only files will be lost, and existing sharing links will stop working. Known source paths are excluded from automatic backup until you remove their exclusions. Empty virtual folders are removed; folders containing local-only files remain.",
+            confirmLabel = if (all) "Delete all cloud backups" else "Delete cloud backups",
+            destructive = true,
+            onConfirm = {
+                confirmCloudDelete = false
+                confirmAllCloudDelete = false
+                viewModel.deleteCloudBackups(all)
+            },
+            onDismiss = { confirmCloudDelete = false; confirmAllCloudDelete = false }
         )
     }
     if (confirmTrash) {

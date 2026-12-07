@@ -33,6 +33,8 @@ class MediaTriggerScheduler(
                     JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS
                 )
             )
+            .addTriggerContentUri(JobInfo.TriggerContentUri(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
+            .addTriggerContentUri(JobInfo.TriggerContentUri(MediaStore.Files.getContentUri("external"), JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
             .setTriggerContentUpdateDelay(UPDATE_DELAY_MS)
             .setTriggerContentMaxDelay(MAX_DELAY_MS)
             .build()

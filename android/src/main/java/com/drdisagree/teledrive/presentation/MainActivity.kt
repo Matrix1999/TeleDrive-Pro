@@ -22,6 +22,12 @@ import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.core.media.PipController
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import com.drdisagree.teledrive.presentation.settings.LocalLauncherEmblemAction
+import com.drdisagree.teledrive.core.accounts.LauncherEmblems
 import com.drdisagree.teledrive.presentation.platform.ProvidePlatformActions
 import com.drdisagree.teledrive.presentation.platform.ProvideTvFocus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,6 +134,9 @@ class MainActivity : FragmentActivity() {
         observeScreenshotProtection()
         handleIntent(intent)
         setContent {
+            val prefs by settingsRepository.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences())
+            TeleDriveTheme(prefs.theme, prefs.homeEmblem) {
+            CompositionLocalProvider(LocalLauncherEmblemAction provides { emblem -> LauncherEmblems.apply(this@MainActivity, emblem) }) {
             ProvideTvFocus {
                 ProvidePlatformActions {
                     ProvideAccounts {
@@ -140,6 +149,8 @@ class MainActivity : FragmentActivity() {
                       }
                     }
                 }
+            }
+            }
             }
         }
     }

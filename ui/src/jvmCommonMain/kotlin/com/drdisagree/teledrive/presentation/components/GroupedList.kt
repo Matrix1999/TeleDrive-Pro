@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.presentation.components
 
+import androidx.compose.foundation.BorderStroke
+import com.drdisagree.teledrive.domain.model.AppTheme
+import com.drdisagree.teledrive.presentation.theme.LocalAppTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -61,6 +64,7 @@ fun GroupedList(
                     Surface(
                         shape = shape,
                         color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = if (LocalAppTheme.current == AppTheme.CRIMSON) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         item.content()

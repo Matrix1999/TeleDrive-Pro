@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation.home
 
-import com.drdisagree.teledrive.presentation.theme.GlacierLogo
+import com.drdisagree.teledrive.presentation.theme.ProEmblem
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -50,6 +52,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -246,8 +249,12 @@ fun HomeScreen(
             LargeFlexibleTopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        GlacierLogo(Modifier.size(40.dp), animationKey = 1)
-                        Text(stringResource(Res.string.app_name))
+                        ProEmblem(Modifier.size(40.dp))
+                        Text("TeleDrive", fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primary).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                            Text("PRO", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                        }
                     }
                 },
                 subtitle = {
@@ -319,6 +326,10 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item(key = "pro-brand") {
+                ProHomeBanner(state.totalFiles, state.remoteBytes, state.backedUpCount, state.pendingCount,
+                    onOpenTransfers = onOpenTransfers, onChooseFolders = onOpenBackupSettings, supportsBackup = capabilities.supportsAutoBackup)
+            }
             if (state.missingPermissions.isNotEmpty()) {
                 item(key = "permissions") {
                     Column(Modifier.animateItem()) {
@@ -336,6 +347,15 @@ fun HomeScreen(
             if (capabilities.supportsAutoBackup) {
                 item(key = "backup") {
                     Column(Modifier.animateItem()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Automatic backup", style = MaterialTheme.typography.titleMedium)
+                                Text(if (state.autoBackupEnabled) "Watch selected folders" else "Manual mode · tap Scan now",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked = state.autoBackupEnabled, onCheckedChange = viewModel::setAutomaticBackup)
+                        }
                         BackupCard(
                             state = state,
                             scanning = scanning,
@@ -629,8 +649,9 @@ private fun BackupCard(
     onResume: (String) -> Unit,
     onCancel: (String) -> Unit
 ) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
         ),
@@ -893,8 +914,9 @@ private fun StorageCard(slices: List<StorageSlice>, modifier: Modifier = Modifie
     val totalFiles = remember(slices) { slices.sumOf { it.fileCount } }
     if (totalBytes <= 0L) return
 
-    Card(
+    OutlinedCard(
         modifier = modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),

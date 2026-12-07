@@ -73,6 +73,7 @@ class AppViewModel(
             loading = false,
             onboardingComplete = prefs.onboardingComplete,
             theme = prefs.theme,
+            homeEmblem = prefs.homeEmblem,
             language = prefs.language,
             dynamicColor = prefs.dynamicColor,
             compactLayout = prefs.layoutDensity == LayoutDensity.COMPACT,

@@ -426,6 +426,10 @@ interface FileDao {
     @Query("SELECT COUNT(*) FROM files WHERE folderId = :folderId OR preTrashFolderId = :folderId")
     suspend fun countInFolder(folderId: String): Int
 
+    @Query("""SELECT * FROM files WHERE chatId = :chatId AND
+        (messageId IS NOT NULL OR EXISTS(SELECT 1 FROM file_parts WHERE file_parts.fileId = files.id AND file_parts.chatId = :chatId))""")
+    suspend fun cloudDeletionCandidates(chatId: Long): List<FileEntity>
+
     @Query("SELECT * FROM files WHERE messageId IS NOT NULL")
     suspend fun filesWithRemote(): List<FileEntity>
 

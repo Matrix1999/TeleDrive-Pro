@@ -104,6 +104,8 @@ class SettingsRepositoryImpl(
             keyBackupCreated = this[PreferenceKeys.KEY_BACKUP_CREATED]
                 ?: defaults.keyBackupCreated,
             theme = enumOrDefault(this[PreferenceKeys.THEME], defaults.theme),
+            cloudOnlyBrowsing = this[PreferenceKeys.CLOUD_ONLY_BROWSING] ?: defaults.cloudOnlyBrowsing,
+            homeEmblem = enumOrDefault(this[PreferenceKeys.HOME_EMBLEM], defaults.homeEmblem),
             language = AppLanguage.fromCode(this[PreferenceKeys.LANGUAGE]),
             dynamicColor = this[PreferenceKeys.DYNAMIC_COLOR] ?: defaults.dynamicColor,
             viewMode = enumOrDefault(this[PreferenceKeys.VIEW_MODE], defaults.viewMode),
@@ -197,6 +199,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.KEY_BACKUP_CREATED] = prefs.keyBackupCreated
         this[PreferenceKeys.FOLDER_OWNERSHIP_REPAIRED] = prefs.folderOwnershipRepaired
         this[PreferenceKeys.THEME] = prefs.theme.name
+        this[PreferenceKeys.CLOUD_ONLY_BROWSING] = prefs.cloudOnlyBrowsing
+        this[PreferenceKeys.HOME_EMBLEM] = prefs.homeEmblem.name
         this[PreferenceKeys.LANGUAGE] = prefs.language.code
         this[PreferenceKeys.DYNAMIC_COLOR] = prefs.dynamicColor
         this[PreferenceKeys.VIEW_MODE] = prefs.viewMode.name

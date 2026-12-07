@@ -216,6 +216,47 @@ the `PATH`, or pass `-Plinuxdeploy=/path/to/linuxdeploy` and
 support, since the bundled libraries set the minimum glibc; release builds use
 Ubuntu 22.04.
 
+## Automatic backup, cloud browsing and restoration
+
+Use the automatic backup switch on Home or in Backup settings. Manual Scan
+now works independently of the switch. Android observes selected directory
+trees, audio, image, video and general MediaStore collections. A periodic
+15-minute WorkManager sweep covers changes missed by the event watchers;
+Android may defer background work. Selected folders, exclusions and
+permissions apply to every supported file type, not just pictures.
+The Files menu switches between cloud-only and mixed local/remote views.
+Select multiple files or folders and choose Download to phone storage;
+Restore all to phone queues all indexed cloud files in the active drive.
+Android saves into Downloads/TeleDrive with folder paths. Audio files open
+in the existing native player and can stream from Telegram.
+Delete Telegram backups only removes remote messages; local files are kept,
+known source paths are excluded from rebackup, and cloud-only data is lost.
+It requires confirmation and no active transfers.
+
+## TeleDrive Pro appearance
+
+Open **Settings → Appearance** to select Crimson AMOLED, Arctic White,
+Midnight Slate, Ocean Blue, Emerald Green, Royal Violet, Golden Premium,
+Rose Pink or the system theme. Themes apply to the native interface and
+dialogs; each profile retains its choice. Six scalable home emblems are
+available independently of the palette. On Android, the optional launcher
+icon button changes the device-wide launcher alias; it does not change
+other profiles' in-app emblems.
+
+The Home dashboard shows the real indexed file count, remote bytes and
+backup progress, not a fictional cloud-storage quota. Advanced settings
+include a high-speed transfer toggle (six parallel slots) and manual
+concurrency control. Real speed remains subject to device, network and
+Telegram limits.
+
+Imports preserve the provider display name when available. Telegram
+document uploads use a temporary correctly named path if needed, leaving
+the original source untouched; ordinary uploads with matching names need
+no extra copy. Sync can repair previously generic unmanifested names
+when Telegram still supplies a meaningful original document name. Files
+that were originally saved under a generated name cannot be magically
+reconstructed; manual rename remains available.
+
 ## Multiple Telegram accounts (Android)
 
 In Settings, select **Add account** to start a separate onboarding flow with

@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.core.telegram
 
+import com.drdisagree.teledrive.core.files.namedUpload
 import com.drdisagree.teledrive.core.accounts.ProfileRuntime
 import android.content.Context
 import android.net.ConnectivityManager
@@ -875,6 +876,12 @@ class TdLibTelegramClient(
         mimeType: String,
         caption: String,
         thumbnailPath: String?
+    ): Flow<TelegramUploadEvent> = namedUpload(localPath, fileName, ProfileRuntime.cache(context)) { namedPath ->
+        uploadNamedDocument(chatId, namedPath, caption, thumbnailPath)
+    }
+
+    private fun uploadNamedDocument(
+        chatId: Long, localPath: String, caption: String, thumbnailPath: String?
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)

@@ -469,20 +469,8 @@ private fun BackupSection(
         }
         add(visible = prefs.autoBackupEnabled) {
             SettingsSwitchRow(
-                title = stringResource(
-                    if (capabilities.supportsBackupConditions) {
-                        Res.string.settings_back_new_media_instantly
-                    } else {
-                        Res.string.settings_back_new_files_instantly
-                    }
-                ),
-                subtitle = stringResource(
-                    if (capabilities.supportsBackupConditions) {
-                        Res.string.settings_uploads_photos_videos_soon
-                    } else {
-                        Res.string.settings_uploads_new_files_soon
-                    }
-                ),
+                title = "Detect new files automatically",
+                subtitle = "Music, APKs, documents, ZIPs, photos and all other readable files in selected folders.",
                 checked = prefs.instantBackupEnabled,
                 onChange = { value ->
                     viewModel.update { it.copy(instantBackupEnabled = value) }
@@ -981,6 +969,9 @@ private fun KeyBackupWarning(onSetPassphrase: () -> Unit) {
 @Composable
 private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
+    ProAppearance(prefs.theme, prefs.homeEmblem,
+        onTheme = { theme -> viewModel.update { it.copy(theme = theme) } },
+        onEmblem = { emblem -> viewModel.update { it.copy(homeEmblem = emblem) } })
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     if (showLanguageDialog) {
@@ -1167,6 +1158,14 @@ private fun AdvancedSection(
                 title = stringResource(Res.string.settings_proxy),
                 subtitle = stringResource(Res.string.settings_proxy_subtitle),
                 onClick = onOpenProxy
+            )
+        }
+        add {
+            SettingsSwitchRow(
+                title = "High-speed transfers",
+                subtitle = "Use up to six parallel transfers. May increase battery and data usage.",
+                checked = prefs.transferConcurrency == 6,
+                onChange = { enabled -> viewModel.update { it.copy(transferConcurrency = if (enabled) 6 else 4) } }
             )
         }
         add {

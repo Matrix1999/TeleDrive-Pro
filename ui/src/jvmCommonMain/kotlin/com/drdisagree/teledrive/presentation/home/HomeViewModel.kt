@@ -250,6 +250,10 @@ class HomeViewModel(
         lockedPromptDismissed.value = true
     }
 
+    fun setAutomaticBackup(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.update { it.copy(autoBackupEnabled = enabled) } }
+    }
+
     fun scanNow() {
         if (_scanning.value) return
         viewModelScope.launch {

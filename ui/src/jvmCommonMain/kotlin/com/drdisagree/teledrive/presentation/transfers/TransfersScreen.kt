@@ -24,6 +24,9 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -381,7 +384,9 @@ private fun TransferRow(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val actions = Modifier.focusProperties { canFocus = actionsFocusable }
-    Card(
+    OutlinedCard(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shape = MaterialTheme.shapes.large,
         modifier = modifier
             .semantics(mergeDescendants = true) {}
@@ -412,6 +417,15 @@ private fun TransferRow(
                             )
                             append(" · ")
                             append(Formatters.bytes(transfer.sizeBytes))
+                            append(" · ")
+                            append(when (transfer.state.name) {
+                                "RUNNING" -> "In progress"
+                                "QUEUED" -> "Queued"
+                                "PAUSED" -> "Paused"
+                                "COMPLETED" -> "Complete"
+                                "CANCELLED" -> "Cancelled"
+                                else -> "Failed"
+                            })
                             transfer.errorMessage?.let {
                                 append(" · ")
                                 append(it)
@@ -461,7 +475,7 @@ private fun TransferRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = Formatters.percent(transfer.progress),
+                        text = "${Formatters.bytes(transfer.transferredBytes)} / ${Formatters.bytes(transfer.sizeBytes)} · ${Formatters.percent(transfer.progress)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

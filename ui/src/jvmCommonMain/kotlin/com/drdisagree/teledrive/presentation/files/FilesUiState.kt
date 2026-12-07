@@ -19,6 +19,7 @@ data class FilesUiState(
     val sortField: FileSortField = FileSortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASCENDING,
     val showHidden: Boolean = false,
+    val cloudOnlyBrowsing: Boolean = true,
     val loaded: Boolean = false,
     val capabilities: SelectionCapabilities = SelectionCapabilities()
 ) {

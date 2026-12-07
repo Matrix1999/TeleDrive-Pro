@@ -161,7 +161,7 @@ fun TeleDriveApp(
         true
     }
 
-    TeleDriveTheme() {
+    TeleDriveTheme(state.theme, state.homeEmblem) {
         CompositionLocalProvider(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
             LocalCompactLayout provides state.compactLayout
