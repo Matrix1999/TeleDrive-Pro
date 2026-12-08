@@ -114,7 +114,7 @@ class GalleryViewModel(
         FileQuerySpec(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
-            remoteOnly = prefs.cloudOnlyBrowsing,
+            remoteOnly = true,
             categories = when (currentTab) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)

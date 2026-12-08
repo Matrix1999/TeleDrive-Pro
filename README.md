@@ -237,7 +237,7 @@ trees, audio, image, video and general MediaStore collections. A periodic
 15-minute WorkManager sweep covers changes missed by the event watchers;
 Android may defer background work. Selected folders, exclusions and
 permissions apply to every supported file type, not just pictures.
-The Files menu switches between cloud-only and mixed local/remote views.
+The Files library, Gallery, collections, and global search show only files with Telegram backups. Local pending files remain in the backup queue and Transfers. Selecting a backup folder does not publish its contents in the cloud library.
 Select multiple files or folders and choose Download to phone storage;
 Restore all to phone queues all indexed cloud files in the active drive.
 Android saves into Downloads/TeleDrive with folder paths. Audio files open
@@ -493,4 +493,9 @@ Unlimited access remains the default. Optional HTTPS-only modes include preview-
 
 Quick expiry choices: one hour, 24 hours, seven days, custom date/time, and never expires. Existing links keep their access policy until explicitly updated.
 
-The main Android CI builds an R8-minified and resource-shrunk release APK, requires the existing signing secrets, verifies the signature and reports the DEX count and size. It does not fall back to debug or generate a replacement signing key. A signing certificate mismatch prevents an in-place upgrade; do not uninstall the existing app to work around it.
+The main Android CI builds an R8-minified and resource-shrunk release APK, uses configured signing secrets or a temporary signing key, verifies the signature and reports the DEX count and size. It does not fall back to debug. A signing certificate mismatch prevents an in-place upgrade; do not uninstall the existing app to work around it.
+
+
+### 1.9.6: Global cloud-file search
+
+Search all backed-up filenames from the Home search card or the Files search icon. Multiple whitespace-separated terms match independently, case-insensitively for ASCII, with literal wildcard escaping. Search uses cancellable, debounced SQLite queries and bounded pages of 60 files, plus one lookahead row. It does not download files, scan Telegram while typing, change filename metadata, or require a database migration. Hidden files remain excluded and archived files are searchable. Folders remain browsable even when empty; their file counts exclude local-only files. The local index is updated by the existing sync and upload pipeline. Search does not yet index embedded media tags or use FTS5; arbitrary substring matching may still require a local table scan. Open/play/watch, download and sharing actions are available on search results.

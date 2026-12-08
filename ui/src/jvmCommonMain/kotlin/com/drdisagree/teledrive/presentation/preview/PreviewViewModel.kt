@@ -130,7 +130,7 @@ class PreviewViewModel(
                     sortDirection = prefs.sortDirection
                 )
             }
-            val siblings = fileRepository.observeFiles(spec).first()
+            val siblings = fileRepository.observeFiles(spec.copy(remoteOnly = true)).first()
             val files = if (siblings.any { it.id == target.id }) siblings else listOf(target)
             _uiState.update {
                 it.copy(

@@ -84,6 +84,7 @@ fun AppNavHost(
                         )
                     },
                     onFileAction = { navController.navigateOnce(Route.Files(initialAction = it)) },
+                    onOpenSearch = { navController.navigateOnce(Route.Search) },
                     onOpenSecuritySettings = {
                         navController.navigateOnce(
                             Route.SettingsSection(SettingsSectionType.SECURITY.name)

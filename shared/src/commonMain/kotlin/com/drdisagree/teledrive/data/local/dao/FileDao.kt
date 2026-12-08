@@ -38,7 +38,7 @@ interface FileDao {
     @Query(
         """SELECT category, COUNT(*) AS fileCount, SUM(sizeBytes) AS totalBytes
              FROM files
-            WHERE chatId IS :chatId AND trashedAt IS NULL
+            WHERE chatId IS :chatId AND trashedAt IS NULL AND messageId IS NOT NULL AND chatId IS NOT NULL
               AND isHidden = 0 AND isArchived = 0
             GROUP BY category
             ORDER BY totalBytes DESC"""
@@ -116,6 +116,7 @@ interface FileDao {
     @Query(
         """SELECT * FROM files
            WHERE trashedAt IS NULL AND chatId IS :chatId AND isHidden = 0 AND isArchived = 0
+             AND messageId IS NOT NULL AND chatId IS NOT NULL
            ORDER BY addedAt DESC LIMIT :limit"""
     )
     fun observeRecent(limit: Int, chatId: Long?): Flow<List<FileEntity>>
@@ -516,15 +517,15 @@ interface FileDao {
                   COUNT(*) AS itemCount,
                   MAX(f.modifiedAt) AS latestAt,
                   (SELECT c.id FROM files c
-                     WHERE c.folderId IS f.folderId
-                       AND c.trashedAt IS NULL
+                     WHERE c.folderId IS f.folderId AND c.chatId IS f.chatId
+                       AND c.trashedAt IS NULL AND c.messageId IS NOT NULL
                        AND c.category IN ('IMAGE', 'VIDEO')
                        AND (:showHidden = 1 OR c.isHidden = 0)
                        AND (:showArchived = 1 OR c.isArchived = 0)
                      ORDER BY c.modifiedAt DESC LIMIT 1) AS coverFileId
            FROM files f
            LEFT JOIN folders fo ON fo.id = f.folderId
-           WHERE f.trashedAt IS NULL AND f.chatId IS :chatId
+           WHERE f.trashedAt IS NULL AND f.chatId IS :chatId AND f.messageId IS NOT NULL AND f.chatId IS NOT NULL
              AND f.category IN ('IMAGE', 'VIDEO')
              AND (:showHidden = 1 OR f.isHidden = 0)
              AND (:showArchived = 1 OR f.isArchived = 0)

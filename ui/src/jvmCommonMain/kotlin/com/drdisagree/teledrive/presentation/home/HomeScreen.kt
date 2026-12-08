@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
@@ -185,6 +186,7 @@ fun HomeScreen(
     onOpenBackupSettings: () -> Unit,
     onOpenSecuritySettings: () -> Unit,
     onFileAction: (String) -> Unit,
+    onOpenSearch: () -> Unit = {},
     viewModel: HomeViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -276,6 +278,9 @@ fun HomeScreen(
                     lastConnectionStatus = status ?: lastConnectionStatus
                 },
                 actions = {
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search all files")
+                    }
                     if (state.appLockEnabled) {
                         IconButton(onClick = viewModel::lockNow) {
                             Icon(
@@ -327,6 +332,21 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "global-search") {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSearch)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                        Column(Modifier.weight(1f)) {
+                            Text("Search all files", style = MaterialTheme.typography.titleMedium)
+                            Text("Music, videos, apps, documents and more", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             item(key = "pro-brand") {
                 ProHomeBanner(state.totalFiles, state.remoteBytes, state.backedUpCount, state.pendingCount,
                     onOpenTransfers = onOpenTransfers, onBackup = {

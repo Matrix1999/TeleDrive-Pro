@@ -61,6 +61,7 @@ class CollectionViewModel(
     private var rangeBase: Pair<Set<String>, Set<String>>? = null
 
     private val spec = FileQuerySpec(
+        remoteOnly = true,
         favoritesOnly = type == CollectionType.FAVORITES,
         availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
         hiddenOnly = type == CollectionType.HIDDEN,

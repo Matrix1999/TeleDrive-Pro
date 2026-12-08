@@ -32,6 +32,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.drdisagree.teledrive.presentation.platform.LocalWebSharingActions
+import kotlinx.coroutines.launch
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -100,6 +109,11 @@ fun SearchScreen(
     viewModel: SearchViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sharing = LocalWebSharingActions.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (!state.selectionMode) searchFocus.requestFocus() }
 
     val listState = rememberLazyListState()
     val lifted by rememberToolbarLift(listState)
@@ -192,6 +206,7 @@ fun SearchScreen(
             }
         )
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 if (state.selectionMode && !plainClick) {
                     SearchSelectionBar(
@@ -211,7 +226,7 @@ fun SearchScreen(
                                 onValueChange = viewModel::setQuery,
                                 placeholder = { Text(stringResource(Res.string.app_search_files)) },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth().dpadExit(),
+                                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).dpadExit(),
                                 trailingIcon = {
                                     if (state.query.isNotEmpty()) {
                                         IconButton(onClick = { viewModel.setQuery("") }) {
@@ -253,12 +268,7 @@ fun SearchScreen(
                         onClick = { viewModel.setBackedUpOnly(!state.filters.backedUpOnly) },
                         label = { Text(stringResource(Res.string.app_backed_up)) }
                     )
-                    FilterChip(
-                        selected = state.filters.notBackedUpOnly,
-                        onClick = { viewModel.setNotBackedUpOnly(!state.filters.notBackedUpOnly) },
-                        label = { Text(stringResource(Res.string.app_not_backed_up)) }
-                    )
-                    FileCategory.entries.filter { it != FileCategory.OTHER }.forEach { category ->
+                    FileCategory.entries.forEach { category ->
                         FilterChip(
                             selected = state.filters.category == category,
                             onClick = {
@@ -271,7 +281,25 @@ fun SearchScreen(
                     }
                 }
 
+                if (state.searched && !state.searching) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(if (state.results.isEmpty()) "No files on this page"
+                            else "Files ${state.page * SearchViewModel.PAGE_SIZE + 1}–${state.page * SearchViewModel.PAGE_SIZE + state.results.size}",
+                            style = MaterialTheme.typography.labelMedium)
+                        Row {
+                            TextButton(enabled = state.page > 0, onClick = viewModel::previousPage) { Text("Previous") }
+                            TextButton(enabled = state.hasNextPage, onClick = viewModel::nextPage) { Text("Next") }
+                        }
+                    }
+                }
                 when {
+                    state.searchFailed -> EmptyState(
+                        icon = Icons.Outlined.Search,
+                        title = "Search unavailable",
+                        description = "Could not read the local file index. Change the query or reopen search."
+                    )
                     state.searching -> CollectionSkeleton(
                         columns = 1,
                         contentPadding = PaddingValues(
@@ -342,6 +370,7 @@ fun SearchScreen(
                             }
                         }
                         itemsIndexed(state.results, key = { _, it -> it.id }) { index, file ->
+                            Column(Modifier.animateItem()) {
                             FileListItem(
                                 file = file,
                                 selected = file.id in state.selection,
@@ -372,8 +401,26 @@ fun SearchScreen(
                                         fileStart + index,
                                         state.folders.size + index
                                     )
-                                    .animateItem()
                             )
+                            if (!state.selectionMode) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    TextButton(onClick = { openResult(index) }) {
+                                        Text(when (file.category) {
+                                            FileCategory.AUDIO -> "Play"
+                                            FileCategory.VIDEO -> "Watch"
+                                            else -> "Open"
+                                        })
+                                    }
+                                    if (file.hasRemoteCopy) {
+                                        TextButton(onClick = {
+                                            viewModel.downloadFile(file.id)
+                                            scope.launch { snackbar.showSnackbar("Download requested. See Transfers for progress.") }
+                                        }) { Text("Download") }
+                                        if (sharing != null) TextButton(onClick = { sharing.openFile(file.id) }) { Text("Share") }
+                                    }
+                                }
+                            }
+                            }
                         }
                     }
                 }

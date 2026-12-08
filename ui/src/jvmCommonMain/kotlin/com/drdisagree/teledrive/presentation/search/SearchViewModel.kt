@@ -19,16 +19,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.time.Duration.Companion.milliseconds
 
 /** Queries only the local index; nothing remote happens while typing. */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -46,71 +46,47 @@ class SearchViewModel(
 
     private val query = MutableStateFlow("")
     private val filters = MutableStateFlow(SearchFilters())
-    private val searching = MutableStateFlow(false)
+    private val page = MutableStateFlow(0)
+    private data class Request(val text: String, val filters: SearchFilters, val page: Int)
+    private data class Results(val request: Request, val files: List<com.drdisagree.teledrive.domain.model.DriveFile>,
+        val folders: List<com.drdisagree.teledrive.domain.model.DriveFolder>, val loading: Boolean = false, val failed: Boolean = false)
 
-    private val results = combine(
-        query.debounce(250.milliseconds).distinctUntilChanged(),
-        filters,
-        settingsRepository.preferences
-    ) { text, filterValues, prefs -> Triple(text, filterValues, prefs.cloudOnlyBrowsing) }
-        .flatMapLatest { (text, filterValues, cloudOnly) ->
-            if (text.isBlank() && filterValues.category == null &&
-                !filterValues.backedUpOnly && !filterValues.notBackedUpOnly &&
-                filterValues.minSizeMb == null
-            ) {
-                flowOf(emptyList())
-            } else {
-                searching.update { true }
-                fileRepository.observeFiles(
-                    FileQuerySpec(
-                        nameQuery = text.takeIf { it.isNotBlank() },
-                        categories = filterValues.category?.let { listOf(it) } ?: emptyList(),
-                        backedUpOnly = filterValues.backedUpOnly,
-                        remoteOnly = cloudOnly && !filterValues.notBackedUpOnly,
-                        notBackedUpOnly = filterValues.notBackedUpOnly,
-                        minSizeBytes = filterValues.minSizeMb?.let { it.toLong() * 1024 * 1024 },
-                        showArchived = true,
-                        sortField = filterValues.sortField,
-                        sortDirection = filterValues.sortDirection
-                    )
-                ).map { list ->
-                    searching.update { false }
-                    list.take(500)
-                }
-            }
+    private val request = combine(query, filters, page) { text, filter, index ->
+        Request(text, filter, index)
+    }.distinctUntilChanged()
+
+    // A bounded SQL page (plus one sentinel) rather than fetching every match.
+    // Results carry their request so previous-query files never appear under new text.
+    private val results = request.flatMapLatest { req ->
+        val f = req.filters
+        val fileOnly = f.category != null || f.backedUpOnly || f.notBackedUpOnly || f.minSizeMb != null
+        if (req.text.isBlank() && !fileOnly) flowOf(Results(req, emptyList(), emptyList()))
+        else {
+            val fileFlow = fileRepository.observeFiles(FileQuerySpec(
+                nameQuery = req.text.takeIf { it.isNotBlank() },
+                categories = f.category?.let { listOf(it) } ?: emptyList(),
+                remoteOnly = true, backedUpOnly = f.backedUpOnly,
+                minSizeBytes = f.minSizeMb?.let { it.toLong() * 1024 * 1024 },
+                showArchived = true, sortField = f.sortField, sortDirection = f.sortDirection,
+                resultLimit = PAGE_SIZE + 1, resultOffset = req.page * PAGE_SIZE
+            ))
+            val folderFlow = if (req.page == 0 && req.text.isNotBlank() && !fileOnly)
+                fileRepository.searchFolders(req.text, showArchived = true)
+            else flowOf(emptyList())
+            combine(fileFlow, folderFlow) { files, folders -> Results(req, files, folders) }
+                .onStart { emit(Results(req, emptyList(), emptyList(), loading = true)); delay(120) }
+                .catch { emit(Results(req, emptyList(), emptyList(), failed = true)) }
         }
-
-    private val folderResults = combine(
-        query.debounce(250.milliseconds).distinctUntilChanged(),
-        filters
-    ) { text, filterValues -> text to filterValues }
-        .flatMapLatest { (text, filterValues) ->
-            val fileOnlyFilterActive = filterValues.category != null ||
-                    filterValues.backedUpOnly ||
-                    filterValues.notBackedUpOnly ||
-                    filterValues.minSizeMb != null
-            if (text.isBlank() || fileOnlyFilterActive) {
-                flowOf(emptyList())
-            } else {
-                fileRepository.searchFolders(text, showArchived = true)
-            }
-        }
-
-    private val base: Flow<SearchUiState> = combine(
-        query,
-        filters,
-        results,
-        searching,
-        folderResults
-    ) { text, filterValues, resultList, isSearching, folderList ->
-        SearchUiState(
-            query = text,
-            filters = filterValues,
-            results = resultList,
-            folders = folderList,
-            searching = isSearching,
-            searched = text.isNotBlank() || filterValues != SearchFilters()
-        )
+    }
+    private val base: Flow<SearchUiState> = combine(request, results) { req, result ->
+        val current = result.request == req
+        SearchUiState(query = req.text, filters = req.filters, page = req.page,
+            results = if (current) result.files.take(PAGE_SIZE) else emptyList(),
+            folders = if (current) result.folders else emptyList(),
+            searching = !current || result.loading,
+            searchFailed = current && result.failed,
+            searched = req.text.isNotBlank() || req.filters != SearchFilters(),
+            hasNextPage = current && result.files.size > PAGE_SIZE)
     }
 
     val uiState: StateFlow<SearchUiState> = combine(base, selection) { state, selected ->
@@ -166,19 +142,34 @@ class SearchViewModel(
         }
     }
 
-    fun setQuery(value: String) = query.update { value }
-
-    fun setCategory(category: FileCategory?) = filters.update { it.copy(category = category) }
-
-    fun setBackedUpOnly(value: Boolean) = filters.update {
-        it.copy(backedUpOnly = value, notBackedUpOnly = if (value) false else it.notBackedUpOnly)
+    fun setQuery(value: String) {
+        clearSelection()
+        page.value = 0
+        query.value = value.take(256)
     }
 
-    fun setNotBackedUpOnly(value: Boolean) = filters.update {
-        it.copy(notBackedUpOnly = value, backedUpOnly = if (value) false else it.backedUpOnly)
+    fun previousPage() { clearSelection(); page.update { (it - 1).coerceAtLeast(0) } }
+    fun nextPage() { if (uiState.value.hasNextPage) { clearSelection(); page.update { it + 1 } } }
+    fun downloadFile(id: String) {
+        if (uiState.value.results.any { it.id == id && it.hasRemoteCopy }) {
+            viewModelScope.launch { transferRepository.enqueueDownload(id) }
+        }
     }
 
-    fun setSort(field: FileSortField, direction: SortDirection) = filters.update {
-        it.copy(sortField = field, sortDirection = direction)
+    companion object { const val PAGE_SIZE = 60 }
+
+    fun setCategory(category: FileCategory?) { clearSelection(); page.value = 0; filters.update { it.copy(category = category) } }
+
+    fun setBackedUpOnly(value: Boolean) {
+        clearSelection(); page.value = 0
+        filters.update { it.copy(backedUpOnly = value, notBackedUpOnly = if (value) false else it.notBackedUpOnly) }
+    }
+    fun setNotBackedUpOnly(value: Boolean) {
+        clearSelection(); page.value = 0
+        filters.update { it.copy(notBackedUpOnly = value, backedUpOnly = if (value) false else it.backedUpOnly) }
+    }
+    fun setSort(field: FileSortField, direction: SortDirection) {
+        clearSelection(); page.value = 0
+        filters.update { it.copy(sortField = field, sortDirection = direction) }
     }
 }

@@ -80,7 +80,9 @@ object FileQueryBuilder {
         }
         val sql = prefix + "SELECT $projection FROM files WHERE ${filters.where} " +
                 "ORDER BY $orderColumn ${directionOf(spec)}, id ASC"
-        return raw(sql, filters.args)
+        val limit = spec.resultLimit
+        return if (limit == null) raw(sql, filters.args)
+        else raw("$sql LIMIT ? OFFSET ?", filters.args + listOf(limit.coerceIn(1, 501), spec.resultOffset.coerceAtLeast(0)))
     }
 
     private fun directionOf(spec: FileQuerySpec): String = when (spec.sortDirection) {
@@ -123,9 +125,14 @@ object FileQueryBuilder {
             where.append(" AND category IN (${spec.categories.joinToString(",") { "?" }})")
             args.addAll(spec.categories.map { it.name })
         }
-        spec.nameQuery?.takeIf { it.isNotBlank() }?.let {
-            where.append(" AND name LIKE ? ESCAPE '\\'")
-            args.add("%${escapeLike(it)}%")
+        spec.nameQuery?.takeIf { it.isNotBlank() }?.let { query ->
+            // Search words independently, so "Michael Jackson" also matches
+            // Michael-Jackson, Michael_Jackson and reversed word order.
+            val terms = query.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.distinct()
+            for (term in terms) {
+                where.append(" AND name LIKE ? ESCAPE '\\'")
+                args.add("%${escapeLike(term)}%")
+            }
         }
         spec.extension?.takeIf { it.isNotBlank() }?.let {
             where.append(" AND name LIKE ? ESCAPE '\\'")

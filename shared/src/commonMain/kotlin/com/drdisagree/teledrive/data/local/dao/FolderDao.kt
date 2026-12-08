@@ -48,7 +48,7 @@ interface FolderDao {
         """SELECT folders.*,
                   (SELECT COUNT(*) FROM files
                     WHERE files.folderId = folders.id AND files.trashedAt IS NULL
-                      AND files.chatId IS :chatId
+                      AND files.chatId IS :chatId AND files.messageId IS NOT NULL AND files.chatId IS NOT NULL
                       AND (:showHidden = 1 OR files.isHidden = 0)
                       AND (:showArchived = 1 OR files.isArchived = 0)) AS fileCount,
                   (SELECT COUNT(*) FROM folders AS child
@@ -73,7 +73,7 @@ interface FolderDao {
         """SELECT folders.*,
                   (SELECT COUNT(*) FROM files
                     WHERE files.folderId = folders.id AND files.trashedAt IS NULL
-                      AND files.chatId IS :chatId
+                      AND files.chatId IS :chatId AND files.messageId IS NOT NULL AND files.chatId IS NOT NULL
                       AND (:showHidden = 1 OR files.isHidden = 0)
                       AND (:showArchived = 1 OR files.isArchived = 0)) AS fileCount,
                   (SELECT COUNT(*) FROM folders AS child

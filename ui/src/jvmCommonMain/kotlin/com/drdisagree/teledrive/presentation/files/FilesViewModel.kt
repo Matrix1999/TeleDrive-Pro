@@ -174,7 +174,7 @@ class FilesViewModel(
             FileQuerySpec(
                 folderId = folderId,
                 filterByFolder = true,
-                remoteOnly = prefs.cloudOnlyBrowsing,
+                remoteOnly = true,
                 showHidden = folder?.isHidden == true,
                 showArchived = folder?.isArchived == true,
                 sortField = prefs.sortField,
@@ -236,7 +236,7 @@ class FilesViewModel(
             sortField = prefs.sortField,
             sortDirection = prefs.sortDirection,
             showHidden = prefs.showHiddenFiles,
-            cloudOnlyBrowsing = prefs.cloudOnlyBrowsing,
+            cloudOnlyBrowsing = true,
             loaded = true,
             capabilities = capabilities
         )

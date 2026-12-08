@@ -505,7 +505,7 @@ fun FilesScreen(
             label = stringResource(Res.string.note_new),
             icon = Icons.Filled.EditNote
         ) { onNewNote(state.folderId) }
-    ) + listOf(MenuAction(if (state.cloudOnlyBrowsing) "Show pending / local files" else "Show Telegram backups only", Icons.Filled.Storage) { viewModel.toggleCloudOnly() }) + if (state.folderId == null) listOf(MenuAction("Restore all to phone", Icons.Filled.Download) { confirmRestoreAll = true }, MenuAction(
+    ) + if (state.folderId == null) listOf(MenuAction("Restore all to phone", Icons.Filled.Download) { confirmRestoreAll = true }, MenuAction(
         label = "Delete all Telegram backups",
         icon = Icons.Filled.DeleteOutline
     ) { confirmAllCloudDelete = true }) else emptyList()
@@ -653,7 +653,7 @@ fun FilesScreen(
                     } else {
                         TopAppBar(
                             colors = liftedTopAppBarColors(lifted),
-                            title = { Text(if (state.cloudOnlyBrowsing) "Cloud files" else "All indexed files") },
+                            title = { Text("Cloud files") },
                             navigationIcon = {
                                 onBack?.let {
                                     IconButton(onClick = it) {
