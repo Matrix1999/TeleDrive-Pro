@@ -2,6 +2,12 @@
 
 Notable TeleDrive Pro changes, newest first. This history summarizes documented changes and verified repository commits; it is not an exhaustive historical release ledger. For usage and current limitations, see [README.md](README.md).
 
+## 1.9.8
+
+- Added dedicated Android music player, Media3 background service and shared queue, media notification controls, mini-player, album art cache, audio effects, sleep timer, playlists and local encrypted listening history.
+- Added software gain up to 200% on supported audio outputs. Cloud-only art without a Telegram thumbnail is cached when available during playback.
+- Original files and Telegram backups are unchanged.
+
 ## 1.9.7
 
 - Removed the redundant Home search card; retained the toolbar search icon and existing search engine.
