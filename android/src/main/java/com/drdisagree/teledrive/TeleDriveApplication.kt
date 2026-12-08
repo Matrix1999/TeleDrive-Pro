@@ -89,6 +89,7 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
         mediaTriggerScheduler.cancel()
         ShareServerService.stop(this@TeleDriveApplication, rememberPause = false)
         stopService(Intent(this@TeleDriveApplication, StreamingService::class.java))
+        stopService(Intent(this@TeleDriveApplication, com.drdisagree.teledrive.core.media.MusicPlaybackService::class.java))
         streamServer.stopAll()
         withTimeoutOrNull(5_000) { ShareServerService.status.first { it != ShareServerService.RUNNING && it != ShareServerService.STARTING && it != ShareServerService.STOPPING } }
         withContext(Dispatchers.IO) {

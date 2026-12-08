@@ -46,9 +46,7 @@ internal fun CloudToolsScreen(chat: Long?, files: FileRepository, telegram: Tele
     val sourceFactory = koinInject<TelegramDataSourceFactory>()
     val deletion = koinInject<CloudBackupDeletion>()
     val transfers = koinInject<TransferRepository>()
-    val store = remember(chat, cipher, crypto, keys, telegram, settings) {
-        CloudToolsStore(context.applicationContext, cipher, crypto, keys, telegram, settings)
-    }
+    val store = koinInject<CloudToolsStore>()
     var state by remember(chat) { mutableStateOf<CloudToolsManifest?>(null) }
     var versionIds by remember(chat) { mutableStateOf(emptySet<String>()) }
     var checkpoint by remember(chat) { mutableStateOf<com.drdisagree.teledrive.data.repository.CloudDeletionCheckpoint?>(null) }
@@ -61,21 +59,7 @@ internal fun CloudToolsScreen(chat: Long?, files: FileRepository, telegram: Tele
     var status by remember { mutableStateOf("Select backed-up files in the active drive.") }
     var confirm by remember { mutableStateOf<String?>(null) }
     var tagFilter by remember { mutableStateOf<String?>(null) }
-    var player by remember { mutableStateOf<ExoPlayer?>(null) }
-    var track by remember { mutableStateOf("") }
-    var playing by remember { mutableStateOf(false) }
-    DisposableEffect(chat) { onDispose { player?.release(); player = null } }
-    DisposableEffect(player) {
-        val current = player ?: return@DisposableEffect onDispose {}
-        val listener = object : Player.Listener {
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                track = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
-            }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-        }
-        current.addListener(listener)
-        onDispose { current.removeListener(listener) }
-    }
+    val music by com.drdisagree.teledrive.core.media.MusicPlaybackService.state.collectAsState()
     suspend fun refresh() {
         val drive = chat ?: return
         val data = withContext(Dispatchers.IO) {
@@ -130,31 +114,15 @@ internal fun CloudToolsScreen(chat: Long?, files: FileRepository, telegram: Tele
         return if (ext == null) value else "$value.$ext"
     }
     fun playList(list: List<String>) = action { drive ->
-        player?.release(); player = null
-        val tracks = withContext(Dispatchers.IO) {
-            list.distinct().chunked(400).flatMap { files.getFiles(it) }.associateBy { it.id }.let { byId ->
-                list.distinct().mapNotNull { id ->
-                    val f = byId[id]?.takeIf { it.chatId == drive && it.category == FileCategory.AUDIO && !it.isTrashed } ?: return@mapNotNull null
-                    val remote = f.remoteFileId ?: return@mapNotNull null
-                    val stored = partDao.partsOf(id)
-                    val parts = stored.mapNotNull { p -> p.remoteFileId?.let { MediaPart(it, p.plainOffset, p.plainSize) } }
-                    if (parts.size != stored.size) return@mapNotNull null
-                    if (f.isEncrypted && !keys.exists(CryptoKeys.CONTENT)) return@mapNotNull null
-                    val factory = if (parts.isNotEmpty() || f.isEncrypted) sourceFactory.createParted(
-                        parts.ifEmpty { listOf(MediaPart(remote, 0L, f.sizeBytes)) }, f.isEncrypted)
-                    else sourceFactory.create(remote)
-                    ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.Builder()
-                        .setUri("telegram://playlist/${f.id}").setMediaId(f.id)
-                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(f.name).build()).build())
-                }
+        val rows = withContext(Dispatchers.IO) {
+            val byId = list.distinct().chunked(400).flatMap { files.getFiles(it) }.associateBy { it.id }
+            list.distinct().mapNotNull(byId::get).filter {
+                it.chatId == drive && it.category == FileCategory.AUDIO && it.hasRemoteCopy && !it.isTrashed
             }
         }
-        check(settings.preferences.first().storageChatId == drive)
-        if (tracks.isEmpty()) { status = "No playable cloud tracks."; return@action }
-        player = ExoPlayer.Builder(context).build().also {
-            it.setMediaSources(tracks); it.prepare(); it.play()
-        }
-        status = "Playing ${tracks.size} cloud tracks in order."
+        if (rows.isEmpty()) { status = "No playable cloud tracks."; return@action }
+        com.drdisagree.teledrive.core.media.MusicPlaybackService.start(context, rows, rows.first().id, replace = true)
+        status = "Music queue requested."
     }
     Dialog(onDismissRequest = { if (!busy) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Scaffold(topBar = { TopAppBar(title = { Text("Cloud tools") }, actions = {
@@ -236,13 +204,13 @@ internal fun CloudToolsScreen(chat: Long?, files: FileRepository, telegram: Tele
                                 }
                             }
                             if (mode == "Tags" && tagFilter != null) TextButton(onClick = { tagFilter = null }) { Text("Clear tag filter") }
-                            if (player != null) {
-                                Text(track.ifBlank { "Cloud music" })
+                            if (music.current != null) {
+                                Text(music.title.ifBlank { "Cloud music" })
                                 Row {
-                                    TextButton(onClick = { player?.seekToPreviousMediaItem() }) { Text("Previous") }
-                                    TextButton(onClick = { if (playing) player?.pause() else player?.play() }) { Text(if (playing) "Pause" else "Play") }
-                                    TextButton(onClick = { player?.seekToNextMediaItem() }) { Text("Next") }
-                                    TextButton(onClick = { player?.release(); player = null }) { Text("Stop") }
+                                    TextButton(onClick = { com.drdisagree.teledrive.core.media.MusicPlaybackService.previous() }) { Text("Previous") }
+                                    TextButton(onClick = { com.drdisagree.teledrive.core.media.MusicPlaybackService.toggle() }) { Text(if (music.playing) "Pause" else "Play") }
+                                    TextButton(onClick = { com.drdisagree.teledrive.core.media.MusicPlaybackService.next() }) { Text("Next") }
+                                    TextButton(onClick = { com.drdisagree.teledrive.core.media.MusicPlaybackService.stop() }) { Text("Stop") }
                                 }
                             }
                         }
@@ -314,7 +282,7 @@ internal fun CloudToolsScreen(chat: Long?, files: FileRepository, telegram: Tele
                             refresh(); status = "$done cloud names updated locally; remote metadata sync follows."
                         }
                         "Delete duplicates" -> action { drive ->
-                            player?.release(); player = null
+                            com.drdisagree.teledrive.core.media.MusicPlaybackService.stop()
                             val safe = chosen.intersect(duplicateIds)
                             check(safe.isNotEmpty() && groups.all { group -> group.any { it.id !in safe } })
                             // Revalidate current mappings and hashes before deleting any cloud copy.

@@ -106,7 +106,9 @@ fun TeleDriveApp(
     pendingShare: PendingShare,
     notificationDestination: String? = null,
     onDestinationHandled: () -> Unit = {},
-    viewModel: AppViewModel = koinViewModel()
+    viewModel: AppViewModel = koinViewModel(),
+    musicMiniPlayer: @Composable ((String) -> Unit) -> Unit = {},
+    musicMiniPlayerHeight: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -180,7 +182,9 @@ fun TeleDriveApp(
                     notificationDestination = notificationDestination,
                     onDestinationHandled = onDestinationHandled,
                     onUpdateRequested = { viewModel.checkForUpdate(force = true) },
-                    driveMissing = viewModel.driveMissing
+                    driveMissing = viewModel.driveMissing,
+                    musicMiniPlayer = musicMiniPlayer,
+                    musicMiniPlayerHeight = musicMiniPlayerHeight
                 )
             }
             if (sessionBroken || sessionRevoked) {
@@ -218,7 +222,9 @@ private fun MainScaffold(
     notificationDestination: String?,
     onDestinationHandled: () -> Unit,
     onUpdateRequested: () -> Unit,
-    driveMissing: Flow<Unit>
+    driveMissing: Flow<Unit>,
+    musicMiniPlayer: @Composable ((String) -> Unit) -> Unit,
+    musicMiniPlayerHeight: androidx.compose.ui.unit.Dp
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -276,7 +282,10 @@ private fun MainScaffold(
 
             NotificationDestinations.UPDATE -> onUpdateRequested()
 
-            else -> Unit
+            else -> if (target.startsWith("music:")) {
+                val id = target.removePrefix("music:")
+                if (id.isNotBlank()) navController.navigate(Route.Preview(fileId = id))
+            }
         }
         onDestinationHandled()
     }
@@ -327,7 +336,7 @@ private fun MainScaffold(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             CompositionLocalProvider(
-                LocalBottomBarHeight provides BottomBarHeight
+                LocalBottomBarHeight provides (BottomBarHeight + musicMiniPlayerHeight)
             ) {
                 AppNavHost(
                     navController = navController,
@@ -351,7 +360,9 @@ private fun MainScaffold(
                         fadeOut(tween(BAR_SLIDE_MS)),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
-                FloatingNavigationBar(
+                Column {
+                    musicMiniPlayer { id -> navController.navigate(Route.Preview(fileId = id)) }
+                    FloatingNavigationBar(
                     selectedIndex = selectedNavIndex,
                     onNavigate = { navigateTopLevel(navController, it) },
                     slots = navSlots,
@@ -359,6 +370,7 @@ private fun MainScaffold(
                         if (navSlots[index] != slot) navSlots = navSlots + (index to slot)
                     }
                 )
+                }
             }
         }
     }

@@ -240,6 +240,11 @@ fun PreviewScreen(
         return
     }
 
+    val initial = state.files[state.initialIndex.coerceIn(0, state.files.lastIndex)]
+    if (initial.category == FileCategory.AUDIO && initial.hasRemoteCopy) {
+        MusicPlayerScreen(state.files, initial, onBack, viewModel)
+        return
+    }
     val pagerState = rememberPagerState(
         initialPage = state.initialIndex.coerceAtMost(state.files.lastIndex),
         pageCount = { state.files.size }

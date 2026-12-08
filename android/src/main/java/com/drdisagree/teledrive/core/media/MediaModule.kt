@@ -24,6 +24,8 @@ val mediaModule = module {
             .build()
     }
     singleOf(::AndroidThumbnailStore) bind ThumbnailStore::class
+    single { com.drdisagree.teledrive.core.sharing.CloudToolsStore(androidContext(), get(), get(), get(), get(), get()) }
+    single { MusicHistoryStore(androidContext(), get()) }
     singleOf(::AndroidChannelPhotoPreparer) bind ChannelPhotoPreparer::class
     singleOf(::AndroidMediaMetadataExtractor) bind MediaMetadataExtractor::class
     factoryOf(::TelegramDataSourceFactory)

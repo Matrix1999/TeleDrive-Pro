@@ -129,6 +129,7 @@ fun MediaPlayer(
 
     LaunchedEffect(holder, isActivePage) {
         if (!isActivePage || holder.value != null) return@LaunchedEffect
+        com.drdisagree.teledrive.core.media.MusicPlaybackService.pause()
         val renderers = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)

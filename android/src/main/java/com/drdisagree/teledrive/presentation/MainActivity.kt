@@ -25,6 +25,8 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import com.drdisagree.teledrive.presentation.settings.LocalLauncherEmblemAction
 import com.drdisagree.teledrive.core.accounts.LauncherEmblems
@@ -123,6 +125,7 @@ class MainActivity : FragmentActivity() {
     private fun destinationOf(intent: Intent?): String? = intent
         ?.takeIf { it.action == AppNotifications.ACTION_OPEN_DESTINATION }
         ?.getStringExtra(AppNotifications.EXTRA_DESTINATION)
+        ?.takeIf { target -> !target.startsWith("music:") || target.removePrefix("music:") == com.drdisagree.teledrive.core.media.MusicPlaybackService.state.value.current?.id }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,10 +144,13 @@ class MainActivity : FragmentActivity() {
                 ProvidePlatformActions {
                     ProvideAccounts {
                       ProvideWebSharing {
+                        val musicVisible by remember { com.drdisagree.teledrive.core.media.MusicPlaybackService.state.map { it.current != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(initialValue = false)
                         TeleDriveApp(
                             pendingShare = pendingShare,
                             notificationDestination = destination.collectAsStateWithLifecycle().value,
-                            onDestinationHandled = { destination.value = null }
+                            onDestinationHandled = { destination.value = null },
+                            musicMiniPlayer = { open -> com.drdisagree.teledrive.presentation.preview.MusicMiniPlayer(open) },
+                            musicMiniPlayerHeight = if (musicVisible) 72.dp else 0.dp
                         )
                       }
                     }

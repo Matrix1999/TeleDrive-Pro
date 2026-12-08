@@ -199,10 +199,30 @@ class AndroidThumbnailStore(
         when {
             MimeTypes.isImage(mimeType) -> decodeImageThumbnail(file)
             MimeTypes.isVideo(mimeType) -> decodeVideoThumbnail(file)
+            MimeTypes.isAudio(mimeType) -> MediaMetadataRetriever().let { retriever ->
+                try { retriever.setDataSource(file.absolutePath); decodeArtwork(retriever.embeddedPicture) }
+                finally { retriever.release() }
+            }
             MimeTypes.isApk(mimeType, file.name) -> decodeApkIcon(file)
             else -> null
         }
     }.getOrNull()
+
+    suspend fun storeArtwork(fileId: String, bytes: ByteArray) {
+        if (hasThumbnail(fileId)) return
+        val bitmap = decodeArtwork(bytes) ?: return
+        generationSemaphore.withPermit { save(fileId, toJpeg(bitmap)) }
+    }
+
+    private fun decodeArtwork(bytes: ByteArray?): Bitmap? {
+        if (bytes == null || bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = (maxOf(bounds.outWidth, bounds.outHeight) / MAX_DIMENSION).coerceAtLeast(1)
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample })?.let(::scaledToFit)
+    }
 
     private fun decodeApkIcon(file: File): Bitmap? {
         val bitmapFromPm = runCatching {
