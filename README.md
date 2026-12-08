@@ -59,7 +59,7 @@ transfers and the entire UI layer, and all of them browse the same drive.
 
 ### Search, organization and media
 
-- **Global search:** search backed-up filenames across the active drive from Home or Files, with partial and multiword matching, ASCII case-insensitive matching, file-type filters and bounded 60-file pages.
+- **Global search:** search backed-up filenames across the active drive from the Home or Files search icon, with partial and multiword matching, ASCII case-insensitive matching, file-type filters and bounded 60-file pages.
 - **Local search:** cancellable SQLite queries with a 120 ms typing delay; no Telegram request is made while typing. The existing sync pipeline updates the index.
 - **File management:** folders, favorites, hidden and archived items, trash, bulk actions, and offline copies.
 - **Media streaming:** play audio and video directly from Telegram, including encrypted files; seek without downloading the entire file first.
@@ -216,7 +216,7 @@ except Telegram. Using your own credentials avoids sharing the application's API
 | --- | --- |
 | Upload one file | Files → + → Upload files |
 | Upload a folder | Files → + → Upload folder |
-| Find a backed-up file | Home → Search all files, or Files → search icon |
+| Find a backed-up file | Home or Files → top-right search icon |
 | Monitor backup or download | Transfers |
 | Open or play a completed upload | Transfers → Play / Open |
 | Back up selected folders | Settings → Backup |
