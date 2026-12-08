@@ -332,21 +332,6 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "global-search") {
-                OutlinedCard(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSearch)
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Filled.Search, contentDescription = null)
-                        Column(Modifier.weight(1f)) {
-                            Text("Search all files", style = MaterialTheme.typography.titleMedium)
-                            Text("Music, videos, apps, documents and more", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
             item(key = "pro-brand") {
                 ProHomeBanner(state.totalFiles, state.remoteBytes, state.backedUpCount, state.pendingCount,
                     onOpenTransfers = onOpenTransfers, onBackup = {
