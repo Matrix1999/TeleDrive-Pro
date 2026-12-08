@@ -2,6 +2,10 @@
 
 Notable TeleDrive Pro changes, newest first. This history summarizes documented changes and verified repository commits; it is not an exhaustive historical release ledger. For usage and current limitations, see [README.md](README.md).
 
+## 1.9.7
+
+- Removed the redundant Home search card; retained the toolbar search icon and existing search engine.
+
 ## 1.9.6
 
 - Added Home search entry points, quick result actions and multiword partial filename matching.
