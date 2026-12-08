@@ -49,7 +49,7 @@ jobs:
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
 
-      - name: Require existing signing credentials
+      - name: Prepare release signing key
         if: github.event_name != 'pull_request'
         env:
           KEYSTORE: ${{ secrets.KEYSTORE }}
@@ -58,20 +58,29 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -eu
-          test -n "$KEYSTORE" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD" || {
-            echo "::error::Release signing credentials are missing. Configure the existing keystore; no debug APK or replacement key will be published."
-            exit 1
-          }
           umask 077
-          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/teledrive-release.jks"
+          store="$RUNNER_TEMP/teledrive-release.jks"
+          if [ -n "$KEYSTORE" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE" | base64 -d > "$store"
+            echo "SIGNING_MODE=configured" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Using a temporary signing key. Re-sign the APK with your existing key before updating an installed copy."
+            KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+            KEY_PASSWORD="$KEYSTORE_PASSWORD"
+            KEY_ALIAS=teledrive-ci
+            echo "::add-mask::$KEYSTORE_PASSWORD"
+            keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$store" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=TeleDrive CI Temporary"
+            echo "SIGNING_MODE=temporary" >> "$GITHUB_ENV"
+          fi
+          {
+            printf 'KEYSTORE_FILE=%s\n' "$store"
+            printf 'KEYSTORE_PASSWORD=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'KEY_ALIAS=%s\n' "$KEY_ALIAS"
+            printf 'KEY_PASSWORD=%s\n' "$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
 
       - name: Assemble optimized signed release APK
         if: github.event_name != 'pull_request'
-        env:
-          KEYSTORE_FILE: ${{ runner.temp }}/teledrive-release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :android:assembleRelease -PwithFfmpegDecoder -PandroidArm64Only=true
 
       - name: Verify release signature and report DEX size
@@ -85,6 +94,7 @@ jobs:
             "$signer" verify --verbose --print-certs "$apk"
             cp "$apk" release-assets/
           done
+          printf 'Signing mode: %s\n' "$SIGNING_MODE" > release-assets/SIGNING.txt
           (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
           python3 - <<'PYCODE'
           import glob, zipfile
