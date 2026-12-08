@@ -62,6 +62,7 @@ transfers and the entire UI layer, and all of them browse the same drive.
 - **Global search:** search backed-up filenames across the active drive from the Home or Files search icon, with partial and multiword matching, ASCII case-insensitive matching, file-type filters and bounded 60-file pages.
 - **Local search:** cancellable SQLite queries with a 120 ms typing delay; no Telegram request is made while typing. The existing sync pipeline updates the index.
 - **File management:** folders, favorites, hidden and archived items, trash, bulk actions, and offline copies.
+- **Android music player:** album artwork, embedded playback metadata, audio queue, notification and lock-screen media session, mini-player, shuffle/repeat, speed, sleep timer, playlists, listening history, device volume and supported per-session audio effects (equalizer and 100–200% software gain). Cloud tracks without a remote cover may gain artwork when played; unsupported effects are disabled. Boost can distort audio and does not override hardware safety limits.
 - **Media streaming:** play audio and video directly from Telegram, including encrypted files; seek without downloading the entire file first.
 - **Previews:** images, text, ZIP contents, and PDFs on Android; supported media also has browser previews.
 - **Quick actions:** play, watch, open, download and share directly from search results; open completed transfers and copy or configure their share links.
@@ -88,7 +89,7 @@ transfers and the entire UI layer, and all of them browse the same drive.
 | Batch rename | Change cloud names using patterns such as `{name}` and `{n}`, without renaming phone originals. |
 | Duplicate review | Verify actual remote bytes using SHA-256 before confirmed cloud deletion. |
 | Tags | Organize files with encrypted local tags. |
-| Audio playlists | Named playlists with continuous playback while the screen remains open. |
+| Audio playlists | Named playlists using the shared Android music playback session; playback can continue in the background. |
 | Version history | Independent archived Telegram copies of single-document files; optional automatic retention. |
 | Settings sync | Explicit encrypted snapshots of portable preferences, tags and playlists. |
 | Private vault | Separately passphrase-encrypted copies, including protected names; locks on backgrounding. |
