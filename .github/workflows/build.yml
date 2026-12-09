@@ -109,7 +109,7 @@ jobs:
             report=$("$signer" verify --verbose --print-certs "$apk")
             printf '%s\n' "$report"
             printf '%s\n' "$report" | grep -qx 'Number of signers: 1'
-            actual=$(printf '%s\n' "$report" | sed -nE 's/^(Signer #[0-9]+|V[1-4] Signer( #[0-9]+)?) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\3/p' | tr '[:upper:]' '[:lower:]' | sort -u)
+            actual=$(printf '%s\n' "$report" | sed -nE 's/^(Signer #[0-9]+|V[1-4]([.][0-9]+)? Signer( #[0-9]+)?):? certificate SHA-256 digest: ([[:xdigit:]]{64})$/\4/p' | tr '[:upper:]' '[:lower:]' | sort -u)
             if [ -n "$expected" ]; then
               test "$actual" = "$expected" || { echo "::error::APK signer does not match RELEASE_CERT_SHA256."; exit 1; }
               echo "Configured release certificate verified."
@@ -183,7 +183,7 @@ jobs:
           for apk in "${apks[@]}"; do
             report=$("$signer" verify --verbose --print-certs "$apk")
             printf '%s\n' "$report" | grep -qx 'Number of signers: 1'
-            actual=$(printf '%s\n' "$report" | sed -nE 's/^(Signer #[0-9]+|V[1-4] Signer( #[0-9]+)?) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\3/p' | tr '[:upper:]' '[:lower:]' | sort -u)
+            actual=$(printf '%s\n' "$report" | sed -nE 's/^(Signer #[0-9]+|V[1-4]([.][0-9]+)? Signer( #[0-9]+)?):? certificate SHA-256 digest: ([[:xdigit:]]{64})$/\4/p' | tr '[:upper:]' '[:lower:]' | sort -u)
             test "$actual" = "$expected" || { echo "::error::Signing certificate differs from the approved release key."; exit 1; }
             badging=$("$aapt" dump badging "$apk" | sed -n '1p')
             package=$(sed -n 's/^[[:space:]]*applicationId = "\([^"]*\)"$/\1/p' android/build.gradle.kts)
