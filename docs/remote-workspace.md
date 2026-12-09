@@ -51,7 +51,28 @@ force-stopped. A canceled or quota-blocked job can be resumed from Transfers.
 A hard crash may leave a clearly named temporary file on the server or provider;
 review it before removing it. No guarantee of instant background execution is made.
 
-## Remote Inbox
+## SFTP Auto Receive (no companion)
+
+In Remote Workspace, create and enter a dedicated outgoing subfolder (not the
+server root or login home). From the workspace overflow menu choose Auto Receive
+from this folder, select a dedicated writable phone folder, and confirm once.
+This saves an encrypted grant tied to the existing SSH host fingerprint, server
+identity and exact destination. WorkManager checks on its normal 15-minute
+periodic schedule; Check Auto Receive now requests an immediate check.
+No additional service, domain, certificate, pairing token or port is needed.
+
+Only non-hidden regular files directly in that outgoing folder, 1 byte to 512 MiB,
+are eligible. Stage completed files with a temporary hidden filename and then rename
+to the intended final name. The existing resumable transfer queue verifies source
+metadata and destination bytes. Files are not overwritten, executed or removed from
+the server. At most ten pending automatic transfers and five new jobs per scan;
+each scan examines at most 2,000 entries. Keep the outgoing folder small. Disable
+Auto Receive revokes authorization and pauses unfinished automatic jobs. A changed
+server identity invalidates the grant. Android may defer checks or transfers; this
+is background pull, not guaranteed instant push. Existing files already in the
+outgoing directory are eligible when authorization is granted.
+
+## Remote Inbox (optional HTTPS companion)
 
 The optional companion uses authenticated HTTPS/WSS. While the Inbox screen is open,
 offers arrive via the WebSocket. Enable background checks to retain new offer metadata

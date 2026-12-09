@@ -46,6 +46,10 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     val store = remember(context, cipher) { WorkspaceProfiles(context.applicationContext, cipher) }
     val scope = rememberCoroutineScope()
     val queue = remember(context, cipher) { WorkspaceQueue(context.applicationContext, cipher) }
+    val receiveStore = remember(context, cipher) { SftpReceiveStore(context.applicationContext, cipher) }
+    var receiveGrant by remember { mutableStateOf<SftpReceiveGrant?>(null) }
+    var receiveSource by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
+    var receiveConfirm by remember { mutableStateOf<Triple<WorkspaceProfile, String, android.net.Uri>?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
     var favoritesOpen by remember { mutableStateOf(false) }
     var profiles by remember { mutableStateOf<List<WorkspaceProfile>>(emptyList()) }
@@ -122,10 +126,21 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
+        receiveGrant = withContext(Dispatchers.IO) { receiveStore.grant() }
         runCatching { withContext(Dispatchers.IO) { store.list() } }
             .onSuccess { profiles = it }.onFailure { error = "Saved connections could not be decrypted." }
     }
 
+    val receivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val source = receiveSource
+        receiveSource = null
+        if (tree != null && source != null) {
+            if (runCatching { context.contentResolver.takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }.isSuccess) {
+                receiveConfirm = Triple(source.first, source.second, tree)
+            } else error = "Could not authorize the destination folder."
+        }
+    }
     val downloadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         val profile = active
         val batch = pendingDownload
@@ -277,6 +292,25 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                                 Icon(Icons.Filled.MoreVert, "Workspace options")
                             }
                             DropdownMenu(expanded = workspaceMenu, onDismissRequest = { workspaceMenu = false }) {
+                                if (receiveGrant != null) {
+                                    DropdownMenuItem(text = { Text("Check Auto Receive now") }, onClick = {
+                                        workspaceMenu = false; SftpReceiveSchedule.checkNow(context); progress.value = "Auto Receive check queued"
+                                    })
+                                    DropdownMenuItem(text = { Text("Disable SFTP Auto Receive") }, onClick = {
+                                        workspaceMenu = false
+                                        runOperation {
+                                            withContext(Dispatchers.IO) { SftpReceiveSchedule.revoke(context, receiveStore, queue) }
+                                            receiveGrant = null
+                                            progress.value = "Auto Receive disabled"
+                                        }
+                                    })
+                                } else if (profile != null && directory != "/") {
+                                    DropdownMenuItem(text = { Text("Auto Receive from this folder") }, onClick = {
+                                        workspaceMenu = false
+                                        receiveSource = profile to directory
+                                        receivePicker.launch(null)
+                                    })
+                                }
                                 if (profile != null) {
                                     DropdownMenuItem(text = { Text("Transfers") }, onClick = { workspaceMenu = false; queueOpen = true })
                                     DropdownMenuItem(text = { Text("Servers") }, onClick = { workspaceMenu = false; servers() })
@@ -526,6 +560,24 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
+    }
+    receiveConfirm?.let { (profile, source, tree) ->
+        AlertDialog(onDismissRequest = { receiveConfirm = null },
+            title = { Text("Enable SFTP Auto Receive?") },
+            text = { Text("Server: ${profile.label}\nOutgoing folder: $source\n\nExisting and new regular files in this dedicated remote folder will be received into the phone folder you selected. Hidden files, subfolders and files over 512 MiB are skipped. Nothing is deleted on the VPS or executed on the phone. Android controls background timing. Disable this authorization from the workspace menu at any time.") },
+            confirmButton = { TextButton(onClick = {
+                receiveConfirm = null
+                runOperation {
+                    withContext(Dispatchers.IO) {
+                        receiveStore.enable(profile, source, tree)
+                        SftpReceiveSchedule.update(context, true)
+                        SftpReceiveSchedule.checkNow(context)
+                    }
+                    receiveGrant = withContext(Dispatchers.IO) { receiveStore.grant() }
+                    progress.value = "Auto Receive enabled"
+                }
+            }) { Text("Enable") } },
+            dismissButton = { TextButton(onClick = { receiveConfirm = null }) { Text("Cancel") } })
     }
     managementAction?.let { action ->
         val deleting = action == "Delete"

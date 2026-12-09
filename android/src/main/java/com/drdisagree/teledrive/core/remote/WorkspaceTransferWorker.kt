@@ -30,6 +30,8 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
         val profiles = WorkspaceProfiles(applicationContext, cipher)
         val profile = profiles.list().firstOrNull { it.id == batch.profileId && it.identity() == batch.identity }
             ?: return@withContext Result.failure(workDataOf("message" to "Server changed or was removed"))
+        val receiveStore = SftpReceiveStore(applicationContext, cipher)
+        if (!receiveStore.authorized(batch)) return@withContext Result.failure(workDataOf("message" to "Auto Receive authorization changed"))
         val lockFile = File(queue.part(key).parentFile, "$key.lock")
         RandomAccessFile(lockFile, "rw").use { lock ->
             val lease = runCatching { lock.channel.tryLock() }.getOrNull() ?: return@withContext Result.retry()
@@ -37,12 +39,21 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                 batch = queue.read(key)
                 if (batch.index == batch.items.size) return@withContext Result.success()
                 val coroutine = currentCoroutineContext()
+                var lastGrantCheck = 0L
                 fun stop() {
                     coroutine.ensureActive()
                     if (isStopped || !belongsToActiveProfile()) throw CancellationException()
+                    if (batch.receiveGrantId != null) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (lastGrantCheck == 0L || now - lastGrantCheck >= 1000L) {
+                            require(receiveStore.authorized(batch)) { "Auto Receive authorization revoked" }
+                            lastGrantCheck = now
+                        }
+                    }
                 }
                 fun verifyProfile() {
                     stop()
+                    require(receiveStore.authorized(batch)) { "Auto Receive authorization revoked" }
                     require(profiles.list().any { it.copy(label = profile.label, favorites = profile.favorites) == profile }) { "Saved server changed" }
                 }
                 fun save(value: WorkspaceBatch) { queue.write(value); batch = value }

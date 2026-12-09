@@ -213,6 +213,10 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             }
         }
         com.drdisagree.teledrive.core.remote.RemoteInboxSchedule.update(context.applicationContext, enabled)
+        val sftpEnabled = withContext(Dispatchers.IO) {
+            com.drdisagree.teledrive.core.remote.SftpReceiveStore(context.applicationContext, cipher).grant() != null
+        }
+        com.drdisagree.teledrive.core.remote.SftpReceiveSchedule.update(context.applicationContext, sftpEnabled)
     }
     var remoteWorkspaceOpen by remember { mutableStateOf(false) }
     var remoteInboxOpen by remember { mutableStateOf(false) }

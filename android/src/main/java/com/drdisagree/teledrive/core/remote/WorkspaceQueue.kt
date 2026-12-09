@@ -31,7 +31,8 @@ internal data class WorkspaceBatch(
     val profileId: String, val identity: String, val upload: Boolean,
     val tree: String, val items: List<WorkspaceItem>,
     val index: Int = 0, val publishing: Boolean = false,
-    val temporaryUri: String = "", val message: String = "Queued"
+    val temporaryUri: String = "", val message: String = "Queued",
+    val receiveGrantId: String? = null
 ) {
     fun valid(): Boolean = runCatching {
         require(UUID.fromString(id).toString() == id && UUID.fromString(profileId).toString() == profileId)
@@ -41,6 +42,8 @@ internal data class WorkspaceBatch(
                 item.relative.split('/').let { parts -> parts.size in 1..32 && parts.all(WorkspacePath::localName) }
         })
         require(items.map { it.remote }.distinct().size == items.size)
+        if (receiveGrantId != null) require(!upload && items.size == 1 && !items.single().directory &&
+            UUID.fromString(receiveGrantId).toString() == receiveGrantId)
     }.isSuccess
 }
 
@@ -67,6 +70,9 @@ internal class WorkspaceQueue(context: Context, private val cipher: CredentialCi
         val out = file.startWrite()
         try { out.write(sealed); file.finishWrite(out) }
         catch (e: Exception) { file.failWrite(out); throw e }
+    }
+    fun writeNew(batch: WorkspaceBatch): Boolean = synchronized(recordLock) {
+        if (record(batch.id).baseFile.exists()) false else { write(batch); true }
     }
     fun list(): List<WorkspaceBatch> = directory.listFiles().orEmpty()
         .filter { it.name.endsWith(".json") }.mapNotNull { runCatching { read(it.name.removeSuffix(".json")) }.getOrNull() }
