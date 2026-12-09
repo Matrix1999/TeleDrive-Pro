@@ -58,7 +58,11 @@ server root or login home). From the workspace overflow menu choose Auto Receive
 from this folder, select a dedicated writable phone folder, and confirm once.
 This saves an encrypted grant tied to the existing SSH host fingerprint, server
 identity and exact destination. WorkManager checks on its normal 15-minute
-periodic schedule; Check Auto Receive now requests an immediate check.
+periodic schedule; Check Auto Receive now requests an immediate check. While the
+app is visible, it also requests a check once per minute. The workspace status strip
+shows the last scan result or error. Local authorization is saved even when the
+network is temporarily unavailable; the worker validates the canonical source and
+rejects the login home before scanning.
 No additional service, domain, certificate, pairing token or port is needed.
 
 Only non-hidden regular files directly in that outgoing folder, 1 byte to 512 MiB,

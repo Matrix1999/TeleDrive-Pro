@@ -217,6 +217,19 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             com.drdisagree.teledrive.core.remote.SftpReceiveStore(context.applicationContext, cipher).grant() != null
         }
         com.drdisagree.teledrive.core.remote.SftpReceiveSchedule.update(context.applicationContext, sftpEnabled)
+        if (sftpEnabled) com.drdisagree.teledrive.core.remote.SftpReceiveSchedule.checkNow(context.applicationContext)
+    }
+    val receiveLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(receiveLifecycle) {
+        receiveLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val enabled = withContext(Dispatchers.IO) {
+                    com.drdisagree.teledrive.core.remote.SftpReceiveStore(context.applicationContext, cipher).grant() != null
+                }
+                if (enabled) com.drdisagree.teledrive.core.remote.SftpReceiveSchedule.checkNow(context.applicationContext)
+                delay(60_000L)
+            }
+        }
     }
     var remoteWorkspaceOpen by remember { mutableStateOf(false) }
     var remoteInboxOpen by remember { mutableStateOf(false) }

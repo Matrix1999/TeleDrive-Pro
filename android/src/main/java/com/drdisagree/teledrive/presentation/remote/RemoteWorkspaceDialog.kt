@@ -48,6 +48,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     val queue = remember(context, cipher) { WorkspaceQueue(context.applicationContext, cipher) }
     val receiveStore = remember(context, cipher) { SftpReceiveStore(context.applicationContext, cipher) }
     var receiveGrant by remember { mutableStateOf<SftpReceiveGrant?>(null) }
+    var receiveStatus by remember { mutableStateOf("") }
     var receiveSource by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
     var receiveConfirm by remember { mutableStateOf<Triple<WorkspaceProfile, String, android.net.Uri>?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -129,6 +130,13 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
         receiveGrant = withContext(Dispatchers.IO) { receiveStore.grant() }
         runCatching { withContext(Dispatchers.IO) { store.list() } }
             .onSuccess { profiles = it }.onFailure { error = "Saved connections could not be decrypted." }
+    }
+
+    LaunchedEffect(receiveGrant?.id) {
+        if (receiveGrant != null) while (true) {
+            receiveStatus = withContext(Dispatchers.IO) { receiveStore.status() }
+            delay(2000L)
+        } else receiveStatus = ""
     }
 
     val receivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
@@ -553,6 +561,20 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                 if (profile == null && busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     TextButton(onClick = { runningJob?.cancel() }) { Text("Cancel operation") }
+                }
+                if (receiveGrant != null) {
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Auto Receive · ${receiveGrant?.source.orEmpty()}", style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(receiveStatus, style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
+                            TextButton(onClick = { SftpReceiveSchedule.checkNow(context) }) { Text("Check") }
+                        }
+                    }
                 }
                 if (progressText.isNotEmpty()) Text(progressText, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
