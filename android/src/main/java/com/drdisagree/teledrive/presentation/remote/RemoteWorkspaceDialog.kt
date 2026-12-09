@@ -45,6 +45,8 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     val cipher = koinInject<CredentialCipher>()
     val store = remember(context, cipher) { WorkspaceProfiles(context.applicationContext, cipher) }
     val scope = rememberCoroutineScope()
+    val browser = remember { WorkspaceBrowser() }
+    DisposableEffect(browser) { onDispose { browser.close() } }
     val queue = remember(context, cipher) { WorkspaceQueue(context.applicationContext, cipher) }
     val receiveStore = remember(context, cipher) { SftpReceiveStore(context.applicationContext, cipher) }
     var receiveGrant by remember { mutableStateOf<SftpReceiveGrant?>(null) }
@@ -62,6 +64,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     var entries by remember { mutableStateOf<List<WorkspaceEntry>>(emptyList()) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var search by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(true) }
     var sort by remember { mutableStateOf("Name") }
     var filter by remember { mutableStateOf("All items") }
@@ -112,17 +115,23 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
             } finally { busy = false; runningJob = null }
         }
     }
-    suspend fun refresh(profile: WorkspaceProfile, path: String) {
-        val result = withContext(Dispatchers.IO) { SftpWorkspace(profile).list(path) }
+    fun showDirectory(path: String, result: List<WorkspaceEntry>) {
         directory = path
         entries = result
         selected = emptySet()
         selecting = false
         search = ""
     }
+    suspend fun refresh(profile: WorkspaceProfile, path: String) {
+        val result = withContext(Dispatchers.IO) { browser.list(profile, path) }
+        showDirectory(path, result)
+    }
+    suspend fun showHome(profile: WorkspaceProfile) {
+        val (path, result) = withContext(Dispatchers.IO) { browser.home(profile) }
+        showDirectory(path, result)
+    }
     fun open(profile: WorkspaceProfile) = runOperation {
-        val path = withContext(Dispatchers.IO) { SftpWorkspace(profile).home() }
-        refresh(profile, path)
+        showHome(profile)
         active = profile
     }
 
@@ -251,6 +260,8 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
         }
     }
     fun servers() {
+        browser.disconnect()
+        searchOpen = false
         active = null
         entries = emptyList()
         selected = emptySet()
@@ -289,6 +300,10 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                                 Text("SFTP · ${profile.label}", style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                        if (profile != null) IconButton(enabled = !busy,
+                            onClick = { searchOpen = !searchOpen; if (!searchOpen) { search = ""; selected = emptySet() } }) {
+                            Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, if (searchOpen) "Close search" else "Search")
                         }
                         if (profile != null) IconButton(enabled = !busy,
                             onClick = { runOperation { refresh(profile, directory) } }) { Icon(Icons.Filled.Refresh, "Refresh") }
@@ -333,7 +348,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                                         })
                                     DropdownMenuItem(text = { Text("Server home") }, onClick = {
                                         workspaceMenu = false
-                                        runOperation { refresh(profile, withContext(Dispatchers.IO) { SftpWorkspace(profile).home() }) }
+                                        runOperation { showHome(profile) }
                                     })
                                 }
                                 DropdownMenuItem(text = { Text("Close workspace") }, onClick = { workspaceMenu = false; onClose() })
@@ -394,7 +409,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                                 }
                             }
                         }
-                        OutlinedTextField(search, { search = it; selected = emptySet() },
+                        if (searchOpen) OutlinedTextField(search, { search = it; selected = emptySet() },
                             placeholder = { Text("Search files and folders", maxLines = 1) },
                             leadingIcon = { Icon(Icons.Filled.Search, null) },
                             trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = ""; selected = emptySet() }) {
@@ -443,12 +458,13 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                         entries.filter {
                             (showHidden || !it.name.startsWith(".")) && it.name.contains(search, ignoreCase = true) &&
                                 when (filter) { "Folders" -> it.folder; "Files" -> it.regular; else -> true }
-                        }.sortedWith(compareByDescending<WorkspaceEntry> { it.folder }.thenComparator { a, b ->
-                            when (sort) {
+                        }.sortedWith(Comparator { a, b ->
+                            val order = when (sort) {
                                 "Size" -> b.size.compareTo(a.size)
                                 "Modified" -> b.modified.compareTo(a.modified)
                                 else -> a.name.compareTo(b.name, ignoreCase = true)
                             }
+                            if (order == 0) a.name.compareTo(b.name) else order
                         })
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -476,9 +492,9 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                         key(profile.id, directory, gridView) {
                             LazyVerticalGrid(columns = GridCells.Fixed(if (gridView) 2 else 1),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = if (gridView) 12.dp else 4.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                verticalArrangement = Arrangement.spacedBy(if (gridView) 6.dp else 0.dp)) {
                                 gridItems(visible, key = { it.name }) { entry ->
                                     val safe = WorkspacePath.safeName(entry.name)
                                     val canSelect = (entry.regular || entry.folder) && WorkspacePath.localName(entry.name)
@@ -728,37 +744,45 @@ private fun WorkspaceFileTile(entry: WorkspaceEntry, grid: Boolean, selecting: B
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val supported = (entry.folder || entry.regular) && WorkspacePath.safeName(entry.name)
-    val details = remember(entry, context) {
-        val type = when {
-            entry.folder -> "Folder"
-            entry.regular -> android.text.format.Formatter.formatFileSize(context, entry.size)
-            else -> "Special file / link"
-        }
-        val date = if (entry.modified > 0) java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT)
-            .format(java.util.Date(entry.modified)) else ""
-        listOf(type, entry.permissions, date).filter { it.isNotBlank() }.joinToString(" · ")
+    val sizeText = remember(entry, context) {
+        if (entry.folder) "" else if (entry.size < 1000L) "${entry.size} bytes"
+        else android.text.format.Formatter.formatFileSize(context, entry.size)
     }
-    Surface(shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+    val dateText = remember(entry.modified) {
+        if (entry.modified > 0) java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+            .format(java.util.Date(entry.modified)) else ""
+    }
+    val details = listOf(sizeText, entry.permissions, dateText).filter { it.isNotBlank() }.joinToString(" · ")
+    Surface(shape = RoundedCornerShape(if (grid || selected) 12.dp else 0.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else if (grid)
+            MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth().combinedClickable(enabled = enabled && (if (selecting) canSelect else canOpen || canSelect),
             onClick = onClick, onLongClick = if (canSelect) onSelect else null)) {
-        Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(start = 12.dp, top = if (grid) 4.dp else 0.dp, bottom = if (grid) 4.dp else 0.dp, end = 2.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = if (grid) 50.dp else 62.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (selecting && canSelect) Checkbox(checked = selected, onCheckedChange = { onSelect() }, enabled = enabled)
-                else Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(40.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(if (entry.folder) Icons.Filled.Folder else Icons.Filled.Description, null,
-                            Modifier.size(27.dp), tint = MaterialTheme.colorScheme.primary)
+                else Icon(if (entry.folder) Icons.Filled.Folder else Icons.Filled.InsertDriveFile, null,
+                    Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                if (!grid) {
+                    Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
+                        Text(entry.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(entry.permissions, style = MaterialTheme.typography.bodySmall,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                }
-                if (!grid) Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.widthIn(max = 130.dp), horizontalAlignment = Alignment.End) {
+                        if (sizeText.isNotBlank()) Text(sizeText, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        if (dateText.isNotBlank()) Text(dateText, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 } else Spacer(Modifier.weight(1f))
                 Box {
-                    IconButton(enabled = enabled && supported, onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Actions for ${entry.name}") }
+                    IconButton(enabled = enabled && supported, onClick = { menu = true },
+                        modifier = Modifier.width(if (grid) 48.dp else 36.dp)) {
+                        Icon(Icons.Filled.MoreVert, "Actions for ${entry.name}", Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (canSelect) DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; onDownload() })
                         if (entry.regular) DropdownMenuItem(text = { Text("Preview / edit") }, onClick = { menu = false; onPreview() })

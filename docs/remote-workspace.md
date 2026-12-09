@@ -13,6 +13,11 @@ forwarding, password guessing, or externally triggered VPS management.
 
 Navigate to the authenticated account's home or root, use clickable breadcrumbs,
 filter the current folder, sort, show hidden files, and save project favorites.
+The compact default list uses muted folder icons, permissions beneath the name,
+and size/date at the right. Search expands on demand. A screen-scoped verified
+SFTP connection is reused for fresh directory listings and closed when leaving
+the workspace; uploads/downloads and mutations keep their own connections.
+A stale transport is retried once on read only; no stale listing cache is used.
 Select individual files or folders, upload/download batches and folders, create
 folders, rename, copy, move, or permanently delete a confirmed selection. Recursive
 deletion lists the selected tree before confirmation and checks that the selection

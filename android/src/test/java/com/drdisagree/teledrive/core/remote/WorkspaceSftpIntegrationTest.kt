@@ -48,6 +48,17 @@ class WorkspaceSftpIntegrationTest {
             val client = SftpWorkspace(profile)
             assertTrue(profile.valid())
             assertEquals("/", client.home())
+            val browser = WorkspaceBrowser()
+            try {
+                val (home, entries) = browser.home(profile)
+                assertEquals("/", home)
+                assertTrue(entries.any { it.name == "projects" && it.folder })
+                assertTrue(browser.list(profile, "/projects").any { it.name == "nested" })
+                assertTrue(browser.list(profile, "/projects/nested").any { it.name == "sample.txt" })
+                browser.disconnect()
+                assertTrue(browser.list(profile, "/").any { it.name == "destination" })
+            } finally { browser.close() }
+            assertTrue(runCatching { browser.list(profile, "/") }.isFailure)
             assertTrue(client.list("/").any { it.name == "projects" && it.folder })
             assertTrue(runCatching {
                 SftpWorkspace(profile.copy(fingerprint = PinnedWorkspaceHostKey.fingerprint(byteArrayOf(1)))).home()

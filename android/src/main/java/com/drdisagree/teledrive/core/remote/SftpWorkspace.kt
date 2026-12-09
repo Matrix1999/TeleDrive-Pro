@@ -168,7 +168,10 @@ internal fun workspaceBulkRequests(bytes: Long, heapBytes: Long): Int {
 
 /** Only SFTP, never exec, shell, port forwarding, or unattended actions. */
 internal class SftpWorkspace(private val profile: WorkspaceProfile) {
-    fun <T> useConnection(transferBytes: Long = 0L, action: (ChannelSftp) -> T): T {
+    fun <T> useConnection(transferBytes: Long = 0L, action: (ChannelSftp) -> T): T =
+        openConnection(transferBytes).use { action(it.channel) }
+
+    internal fun openConnection(transferBytes: Long = 0L): WorkspaceSftpConnection {
         require(profile.valid() && !ProfileRuntime.switching)
         val jsch = JSch()
         val pinnedHost = PinnedWorkspaceHostKey(profile.fingerprint)
@@ -176,7 +179,7 @@ internal class SftpWorkspace(private val profile: WorkspaceProfile) {
         val session = jsch.getSession(profile.user, profile.host, profile.port)
         var sftp: ChannelSftp? = null
         var sshConnected = false
-        var sftpConnected = false
+        var handedOff = false
         try {
             session.setConfig("StrictHostKeyChecking", "yes")
             session.setConfig("PreferredAuthentications", if (profile.privateKey.isNotEmpty()) "publickey" else "password")
@@ -197,31 +200,23 @@ internal class SftpWorkspace(private val profile: WorkspaceProfile) {
             sftp = session.openChannel("sftp") as ChannelSftp
             sftp.setBulkRequests(workspaceBulkRequests(transferBytes, Runtime.getRuntime().maxMemory()))
             sftp.connect(15_000)
-            sftpConnected = true
-            return action(sftp)
+            val connection = WorkspaceSftpConnection(sftp, session) { jsch.removeAllIdentity() }
+            handedOff = true
+            return connection
         } catch (e: JSchException) {
-            if (sftpConnected) throw e
             throw workspaceConnectionError(e, pinnedHost.mismatch, sshConnected)
         } finally {
-            sftp?.disconnect()
-            session.disconnect()
-            runCatching { jsch.removeAllIdentity() }
+            if (!handedOff) {
+                runCatching { sftp?.disconnect() }
+                runCatching { session.disconnect() }
+                runCatching { jsch.removeAllIdentity() }
+            }
         }
     }
 
     fun home(): String = useConnection { WorkspacePath.checked(it.realpath(".")) }
-    fun list(path: String): List<WorkspaceEntry> = useConnection { sftp ->
-        val result = mutableListOf<WorkspaceEntry>()
-        sftp.ls(WorkspacePath.checked(path)) { entry ->
-            val name = entry.filename
-            if (name != "." && name != "..") {
-                val a = entry.attrs
-                result.add(WorkspaceEntry(name, a.isDir && !a.isLink, a.isReg && !a.isLink,
-                    a.size, a.mTime.toLong() * 1000, a.permissionsString))
-            }
-            ChannelSftp.LsEntrySelector.CONTINUE
-        }
-        result.sortedWith(compareByDescending<WorkspaceEntry> { it.folder }.thenBy { it.name.lowercase() })
+    fun list(path: String): List<WorkspaceEntry> = useConnection {
+        workspaceList(it, path).sortedWith(compareByDescending<WorkspaceEntry> { it.folder }.thenBy { it.name.lowercase() })
     }
 
     fun mkdir(path: String) = useConnection { it.mkdir(WorkspacePath.checked(path)) }
@@ -265,4 +260,78 @@ internal class SftpWorkspace(private val profile: WorkspaceProfile) {
         try { sftp.lstat(path); error("Destination already exists") }
         catch (e: SftpException) { if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw e }
     }
+}
+
+
+internal class WorkspaceSftpConnection(
+    val channel: ChannelSftp,
+    private val session: com.jcraft.jsch.Session,
+    private val cleanup: () -> Unit
+) : java.io.Closeable {
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun connected(): Boolean = !closed.get() && session.isConnected && channel.isConnected
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        runCatching { channel.disconnect() }
+        runCatching { session.disconnect() }
+        runCatching(cleanup)
+    }
+}
+
+private fun workspaceList(sftp: ChannelSftp, path: String): List<WorkspaceEntry> {
+        val result = mutableListOf<WorkspaceEntry>()
+        sftp.ls(WorkspacePath.checked(path)) { entry ->
+            val name = entry.filename
+            if (name != "." && name != "..") {
+                val a = entry.attrs
+                result.add(WorkspaceEntry(name, a.isDir && !a.isLink, a.isReg && !a.isLink,
+                    a.size, a.mTime.toLong() * 1000, a.permissionsString))
+            }
+            ChannelSftp.LsEntrySelector.CONTINUE
+        }
+        return result
+}
+
+/** Screen-scoped, serialized read-only browsing. No transfer or mutation shares this channel. */
+internal class WorkspaceBrowser : java.io.Closeable {
+    private data class Lease(val profile: WorkspaceProfile, val connection: WorkspaceSftpConnection)
+    private val lease = java.util.concurrent.atomic.AtomicReference<Lease?>(null)
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @Synchronized
+    private fun <T> read(profile: WorkspaceProfile, action: (ChannelSftp) -> T): T {
+        check(!closed.get() && !ProfileRuntime.switching)
+        val previous = lease.get()
+        val reusable = previous?.takeIf { it.profile == profile && it.connection.connected() }
+        fun connect(): Lease {
+            check(!closed.get() && !ProfileRuntime.switching)
+            val next = Lease(profile, SftpWorkspace(profile).openConnection())
+            lease.getAndSet(next)?.connection?.close()
+            if (closed.get() || ProfileRuntime.switching) {
+                disconnect()
+                error("Workspace closed")
+            }
+            return next
+        }
+        val current = reusable ?: run { disconnect(); connect() }
+        return try { action(current.connection.channel) }
+        catch (e: Exception) {
+            disconnect()
+            // Only retry a read once on a stale transport, never on permission/path failures.
+            val transport = e is JSchException || e is java.io.IOException ||
+                (e is SftpException && e.id in setOf(ChannelSftp.SSH_FX_NO_CONNECTION, ChannelSftp.SSH_FX_CONNECTION_LOST))
+            if (reusable == null || !transport || closed.get() || ProfileRuntime.switching) throw e
+            val next = connect()
+            try { action(next.connection.channel) } catch (failure: Exception) { disconnect(); throw failure }
+        }
+    }
+
+    fun home(profile: WorkspaceProfile): Pair<String, List<WorkspaceEntry>> = read(profile) { sftp ->
+        val path = WorkspacePath.checked(sftp.realpath("."))
+        path to workspaceList(sftp, path)
+    }
+    fun list(profile: WorkspaceProfile, path: String): List<WorkspaceEntry> =
+        read(profile) { workspaceList(it, path) }
+    fun disconnect() { lease.getAndSet(null)?.connection?.close() }
+    override fun close() { closed.set(true); disconnect() }
 }
