@@ -144,7 +144,9 @@ jobs:
   publish-android:
     name: Publish verified Android update
     needs: android
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES == 'true'
+    # Official signed publishing is enabled once the repository has an approved certificate.
+    # Set TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES=false to pause automatic publishing.
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.RELEASE_CERT_SHA256 != '' && (vars.TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES == '' || vars.TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
