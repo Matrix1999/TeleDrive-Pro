@@ -6,6 +6,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -47,6 +60,14 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(true) }
     var sort by remember { mutableStateOf("Name") }
+    var filter by remember { mutableStateOf("All items") }
+    var gridView by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var workspaceMenu by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var filterMenu by remember { mutableStateOf(false) }
+    var uploadMenu by remember { mutableStateOf(false) }
+    var selectionMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var runningJob by remember { mutableStateOf<Job?>(null) }
@@ -92,6 +113,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
         directory = path
         entries = result
         selected = emptySet()
+        selecting = false
         search = ""
     }
     fun open(profile: WorkspaceProfile) = runOperation {
@@ -118,6 +140,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                 WorkspaceQueue.enqueue(context, plan.id)
             }
             selected = emptySet()
+            selecting = false
             queueOpen = true
         }
     }
@@ -148,173 +171,359 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
         }
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose() },
+    fun previewFile(profile: WorkspaceProfile, file: WorkspaceEntry) {
+        if (!file.regular || !WorkspacePath.safeName(file.name)) return
+        val path = WorkspacePath.child(directory, file.name)
+        runOperation {
+            val job = currentCoroutineContext()[Job]!!
+            val ext = file.name.substringAfterLast('.').lowercase()
+            if (ext in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "mp4", "mkv", "webm", "mov", "3gp", "pdf")) {
+                previewMedia = withContext(Dispatchers.IO) {
+                    WorkspaceFileOps(profile).stagePreview(path, context.cacheDir, ext,
+                        if (ext == "pdf") 32L * 1024 * 1024 else 128L * 1024 * 1024) { job.ensureActive() }
+                }
+                previewImage = null
+                previewBytes = null
+                previewPath = path
+                return@runOperation
+            }
+            val image = ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+            val bytes = withContext(Dispatchers.IO) {
+                WorkspaceFileOps(profile).readPreview(path,
+                    if (image) WorkspaceFileOps.IMAGE_LIMIT else WorkspaceFileOps.TEXT_LIMIT) { job.ensureActive() }
+            }
+            previewImage = if (image) withContext(Dispatchers.Default) {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                require(bounds.outWidth > 0 && bounds.outHeight > 0)
+                var sample = 1
+                while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+                requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }))
+            } else null
+            editedText = if (image) "" else requireNotNull(WorkspaceFileOps.decodeText(bytes)) { "Not UTF-8 text" }
+            previewBytes = bytes
+            previewPath = path
+        }
+    }
+    fun requestDownload(batch: List<WorkspaceEntry>) {
+        if (busy || batch.isEmpty()) return
+        pendingDownload = batch.filter { (it.regular || it.folder) && WorkspacePath.localName(it.name) }
+        if (pendingDownload.isNotEmpty()) downloadPicker.launch(null)
+    }
+    fun requestManagement(profile: WorkspaceProfile, action: String, names: List<String>) {
+        if (busy || names.isEmpty()) return
+        if (action == "Delete") {
+            runOperation {
+                val job = currentCoroutineContext()[Job]!!
+                deletionPlan = withContext(Dispatchers.IO) {
+                    WorkspaceFileOps(profile).inspect(directory, names) { job.ensureActive() }
+                }
+                managementNames = names
+                managementAction = action
+            }
+        } else {
+            managementNames = names
+            managementTarget = WorkspacePath.parent(directory)
+            managementAction = action
+        }
+    }
+    fun servers() {
+        active = null
+        entries = emptyList()
+        selected = emptySet()
+        selecting = false
+        search = ""
+        error = ""
+    }
+    fun goBack() {
+        if (busy) return
+        val profile = active
+        when {
+            selecting -> { selecting = false; selected = emptySet() }
+            profile == null -> onClose()
+            directory != "/" -> runOperation { refresh(profile, WorkspacePath.parent(directory)) }
+            else -> servers()
+        }
+    }
+
+    Dialog(onDismissRequest = ::goBack,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, dismissOnBackPress = !busy)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Remote Workspace", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    TextButton(enabled = !busy, onClick = { queueOpen = true }) { Text("Transfers") }
-                    TextButton(enabled = !busy, onClick = onClose) { Text("Close") }
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                val profile = active
+                Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(enabled = !busy, onClick = ::goBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(if (selecting) "${selected.size} selected" else "Remote Workspace",
+                                style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (profile != null) Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Filled.Lock, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text("SFTP · ${profile.label}", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (profile != null) IconButton(enabled = !busy,
+                            onClick = { runOperation { refresh(profile, directory) } }) { Icon(Icons.Filled.Refresh, "Refresh") }
+                        IconButton(enabled = !busy, onClick = { queueOpen = true }) {
+                            Icon(Icons.Filled.SwapVert, "Transfers")
+                        }
+                        Box {
+                            IconButton(enabled = !busy, onClick = { workspaceMenu = true }) {
+                                Icon(Icons.Filled.MoreVert, "Workspace options")
+                            }
+                            DropdownMenu(expanded = workspaceMenu, onDismissRequest = { workspaceMenu = false }) {
+                                if (profile != null) {
+                                    DropdownMenuItem(text = { Text("Servers") }, onClick = { workspaceMenu = false; servers() })
+                                    DropdownMenuItem(text = { Text("Project favorites") }, onClick = { workspaceMenu = false; favoritesOpen = true })
+                                    DropdownMenuItem(text = { Text(if (directory in profile.favorites) "Remove from favorites" else "Add to favorites") },
+                                        onClick = {
+                                            workspaceMenu = false
+                                            runOperation {
+                                                active = withContext(Dispatchers.IO) { store.toggleFavorite(profile.id, directory) }
+                                                profiles = withContext(Dispatchers.IO) { store.list() }
+                                            }
+                                        })
+                                    DropdownMenuItem(text = { Text("Server home") }, onClick = {
+                                        workspaceMenu = false
+                                        runOperation { refresh(profile, withContext(Dispatchers.IO) { SftpWorkspace(profile).home() }) }
+                                    })
+                                }
+                                DropdownMenuItem(text = { Text("Close workspace") }, onClick = { workspaceMenu = false; onClose() })
+                            }
+                        }
+                    }
                 }
-                if (active == null) {
-                    Text("Connect to your own server using SFTP. Verify its SSH host fingerprint with your provider before connecting.")
-                    FilledTonalButton(enabled = !busy, onClick = { editing = null; editor = true }) { Text("Add server") }
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(profiles, key = { it.id }) { profile ->
-                            ElevatedCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Text(profile.label, style = MaterialTheme.typography.titleMedium)
-                                    Text("${profile.user}@${profile.host}:${profile.port}", style = MaterialTheme.typography.bodySmall)
-                                    Row {
-                                        TextButton(enabled = !busy, onClick = { open(profile) }) { Text("Connect") }
-                                        TextButton(enabled = !busy, onClick = { editing = profile; editor = true }) { Text("Edit") }
-                                        TextButton(enabled = !busy, onClick = { forget = profile }) { Text("Forget") }
+                if (profile == null) {
+                    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Servers", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                        Text("Connect to your own server over SFTP using a verified SSH fingerprint.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(enabled = !busy, onClick = { editing = null; editor = true }) {
+                            Icon(Icons.Filled.Add, null); Spacer(Modifier.width(6.dp)); Text("Add server")
+                        }
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(profiles, key = { it.id }) { saved ->
+                                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(saved.label, style = MaterialTheme.typography.titleMedium)
+                                        Text("${saved.user}@${saved.host}:${saved.port}", style = MaterialTheme.typography.bodySmall)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Button(enabled = !busy, onClick = { open(saved) }) { Text("Connect") }
+                                            TextButton(enabled = !busy, onClick = { editing = saved; editor = true }) { Text("Edit") }
+                                            TextButton(enabled = !busy, onClick = { forget = saved }) { Text("Forget") }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 } else {
-                    val profile = requireNotNull(active)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(profile.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        TextButton(enabled = !busy, onClick = {
-                            active = null; entries = emptyList(); selected = emptySet(); search = ""
-                        }) { Text("Servers") }
-                    }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = !busy, onClick = { runOperation { refresh(profile, "/") } }) { Text("/") }
-                        var breadcrumb = ""
-                        for (segment in directory.split('/').filter { it.isNotEmpty() }) {
-                            breadcrumb += "/$segment"
-                            val destination = breadcrumb
-                            Text("›")
-                            TextButton(enabled = !busy, onClick = { runOperation { refresh(profile, destination) } }) { Text(segment) }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilledTonalIconButton(enabled = !busy && directory != "/", onClick = {
+                                runOperation { refresh(profile, WorkspacePath.parent(directory)) }
+                            }) { Icon(Icons.Filled.ArrowUpward, "Parent folder") }
+                            val breadcrumbScroll = rememberScrollState()
+                            LaunchedEffect(directory) { breadcrumbScroll.animateScrollTo(breadcrumbScroll.maxValue) }
+                            Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer) {
+                                Row(Modifier.horizontalScroll(breadcrumbScroll).padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(enabled = !busy, onClick = { runOperation { refresh(profile, "/") } }) { Text("/") }
+                                    var breadcrumb = ""
+                                    for (segment in directory.split('/').filter { it.isNotEmpty() }) {
+                                        breadcrumb += "/$segment"
+                                        val destination = breadcrumb
+                                        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        TextButton(enabled = !busy, onClick = { runOperation { refresh(profile, destination) } }) {
+                                            Text(segment, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        OutlinedTextField(search, { search = it; selected = emptySet() },
+                            placeholder = { Text("Search files and folders", maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Filled.Search, null) },
+                            trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { search = ""; selected = emptySet() }) {
+                                Icon(Icons.Filled.Close, "Clear search")
+                            } },
+                            singleLine = true, shape = RoundedCornerShape(16.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box {
+                                TextButton(onClick = { sortMenu = true }) {
+                                    Icon(Icons.Filled.Sort, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(3.dp)); Text(sort, maxLines = 1)
+                                }
+                                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                    listOf("Name", "Size", "Modified").forEach { choice ->
+                                        DropdownMenuItem(text = { Text(choice) }, onClick = { sort = choice; sortMenu = false })
+                                    }
+                                }
+                            }
+                            Box {
+                                TextButton(onClick = { filterMenu = true }) {
+                                    Icon(Icons.Filled.FilterList, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(3.dp)); Text(filter, maxLines = 1)
+                                }
+                                DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
+                                    listOf("All items", "Folders", "Files").forEach { choice ->
+                                        DropdownMenuItem(text = { Text(choice) }, onClick = {
+                                            filter = choice; selected = emptySet(); filterMenu = false
+                                        })
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(text = { Text(if (showHidden) "Hide hidden files" else "Show hidden files") },
+                                        onClick = { showHidden = !showHidden; selected = emptySet(); filterMenu = false })
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { gridView = !gridView }) {
+                                Icon(if (gridView) Icons.Filled.ViewList else Icons.Filled.GridView,
+                                    if (gridView) "List view" else "Grid view")
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(enabled = !busy && directory != "/", onClick = { runOperation { refresh(profile, WorkspacePath.parent(directory)) } }) { Text("Up") }
-                        TextButton(enabled = !busy, onClick = { runOperation { refresh(profile, directory) } }) { Text("Refresh") }
-                        TextButton(enabled = !busy, onClick = { favoritesOpen = true }) { Text("Favorites") }
-                        TextButton(enabled = !busy, onClick = {
-                            runOperation {
-                                active = withContext(Dispatchers.IO) { store.toggleFavorite(profile.id, directory) }
-                                profiles = withContext(Dispatchers.IO) { store.list() }
-                            }
-                        }) { Text(if (directory in profile.favorites) "Unstar" else "Star") }
-                        TextButton(enabled = !busy, onClick = { runOperation { refresh(profile, withContext(Dispatchers.IO) { SftpWorkspace(profile).home() }) } }) { Text("Home") }
-                    }
-                    OutlinedTextField(search, { search = it }, label = { Text("Search this folder") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { sort = when (sort) { "Name" -> "Size"; "Size" -> "Modified"; else -> "Name" } }) { Text("Sort: $sort") }
-                        Checkbox(checked = showHidden, onCheckedChange = { showHidden = it })
-                        Text("Hidden files")
-                    }
-                    val visible = entries.filter { (showHidden || !it.name.startsWith(".")) && it.name.contains(search, ignoreCase = true) }
-                        .sortedWith(compareByDescending<WorkspaceEntry> { it.folder }.thenComparator { a, b ->
+                    val visible = remember(entries, showHidden, search, sort, filter) {
+                        entries.filter {
+                            (showHidden || !it.name.startsWith(".")) && it.name.contains(search, ignoreCase = true) &&
+                                when (filter) { "Folders" -> it.folder; "Files" -> it.regular; else -> true }
+                        }.sortedWith(compareByDescending<WorkspaceEntry> { it.folder }.thenComparator { a, b ->
                             when (sort) {
                                 "Size" -> b.size.compareTo(a.size)
                                 "Modified" -> b.modified.compareTo(a.modified)
                                 else -> a.name.compareTo(b.name, ignoreCase = true)
                             }
                         })
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${selected.size} selected · ${visible.size} shown", modifier = Modifier.weight(1f))
-                        TextButton(enabled = !busy, onClick = {
-                            selected = if (selected.isNotEmpty()) emptySet() else visible.filter { (it.regular || it.folder) && WorkspacePath.localName(it.name) }.map { it.name }.toSet()
-                        }) { Text(if (selected.isEmpty()) "Select files" else "Clear") }
                     }
-                    LazyColumn(Modifier.weight(1f)) {
-                        items(visible, key = { it.name }) { entry ->
-                            val safe = WorkspacePath.safeName(entry.name)
-                            val canSelect = (entry.regular || entry.folder) && WorkspacePath.localName(entry.name)
-                            Row(Modifier.fillMaxWidth().clickable(enabled = !busy && safe && (entry.folder || canSelect)) {
-                                if (entry.folder) runOperation { refresh(profile, WorkspacePath.child(directory, entry.name)) }
-                                else selected = if (entry.name in selected) selected - entry.name else selected + entry.name
-                            }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (canSelect) Checkbox(checked = entry.name in selected, enabled = !busy, onCheckedChange = {
-                                    selected = if (it) selected + entry.name else selected - entry.name
-                                }) else Text(if (entry.folder) "DIR" else "—", modifier = Modifier.width(48.dp), style = MaterialTheme.typography.labelSmall)
-                                Column(Modifier.weight(1f)) {
-                                    Text(entry.name, style = MaterialTheme.typography.bodyLarge)
-                                    Text(if (entry.folder) "Folder · ${entry.permissions}" else if (entry.regular) "${android.text.format.Formatter.formatFileSize(context, entry.size)} · ${entry.permissions}" else "Special file or symbolic link", style = MaterialTheme.typography.bodySmall)
-                                    if (entry.modified > 0) Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(entry.modified)), style = MaterialTheme.typography.labelSmall)
-                                }
-                                TextButton(enabled = !busy && safe && (entry.folder || entry.regular), onClick = {
-                                    renameItem = entry; newName = entry.name; nameAction = "Rename"
-                                }) { Text("Rename") }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("${visible.size} items", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        if (selecting) TextButton(enabled = !busy, onClick = {
+                            selected = if (selected.isNotEmpty()) emptySet() else visible.filter {
+                                (it.regular || it.folder) && WorkspacePath.localName(it.name)
+                            }.map { it.name }.toSet()
+                        }) { Text(if (selected.isEmpty()) "Select all" else "Clear") }
+                        else Text(if (showHidden) "Hidden files shown" else "Hidden files hidden",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    // One bounded scrolling surface takes all remaining height. No nested vertical scroll.
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (visible.isEmpty() && !busy) {
+                            Column(Modifier.align(Alignment.Center).padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Filled.FolderOpen, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(if (entries.isEmpty()) "Empty folder" else "No matching items",
+                                    style = MaterialTheme.typography.titleMedium)
                             }
-                            HorizontalDivider()
+                        }
+                        key(profile.id, directory, gridView) {
+                            LazyVerticalGrid(columns = GridCells.Fixed(if (gridView) 2 else 1),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                gridItems(visible, key = { it.name }) { entry ->
+                                    val safe = WorkspacePath.safeName(entry.name)
+                                    val canSelect = (entry.regular || entry.folder) && WorkspacePath.localName(entry.name)
+                                    fun toggle() {
+                                        if (!canSelect || busy) return
+                                        selecting = true
+                                        selected = if (entry.name in selected) selected - entry.name else selected + entry.name
+                                    }
+                                    WorkspaceFileTile(entry = entry, grid = gridView, selecting = selecting,
+                                        selected = entry.name in selected, enabled = !busy,
+                                        canSelect = canSelect, canOpen = safe && entry.folder,
+                                        onClick = {
+                                            if (selecting) toggle()
+                                            else if (safe && entry.folder) runOperation { refresh(profile, WorkspacePath.child(directory, entry.name)) }
+                                            else if (canSelect) toggle()
+                                        }, onSelect = ::toggle,
+                                        onDownload = { requestDownload(listOf(entry)) },
+                                        onPreview = { previewFile(profile, entry) },
+                                        onRename = { renameItem = entry; newName = entry.name; nameAction = "Rename" },
+                                        onManage = { action -> requestManagement(profile, action, listOf(entry.name)) })
+                                }
+                            }
                         }
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(enabled = !busy && selected.size == 1 && entries.any { it.name in selected && it.regular }, onClick = {
-                            val file = entries.first { it.name in selected }
-                            val path = WorkspacePath.child(directory, file.name)
-                            runOperation {
-                                val job = currentCoroutineContext()[Job]!!
-                                val ext = file.name.substringAfterLast('.').lowercase()
-                                if (ext in setOf("mp3", "m4a", "aac", "wav", "ogg", "flac", "mp4", "mkv", "webm", "mov", "3gp", "pdf")) {
-                                    previewMedia = withContext(Dispatchers.IO) {
-                                        WorkspaceFileOps(profile).stagePreview(path, context.cacheDir, ext,
-                                            if (ext == "pdf") 32L * 1024 * 1024 else 128L * 1024 * 1024) { job.ensureActive() }
+                    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp,
+                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (busy) {
+                                Text("Working…", modifier = Modifier.weight(1f).padding(start = 8.dp))
+                                TextButton(onClick = { runningJob?.cancel() }) { Text("Cancel") }
+                            } else if (selecting) {
+                                TextButton(onClick = { selecting = false; selected = emptySet() }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                                Button(enabled = selected.isNotEmpty(), onClick = {
+                                    requestDownload(entries.filter { it.name in selected })
+                                }, modifier = Modifier.weight(1.5f), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)) {
+                                    Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp)); Text("Download", maxLines = 1)
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    TextButton(enabled = selected.isNotEmpty(), onClick = { selectionMenu = true }) { Text("More") }
+                                    DropdownMenu(expanded = selectionMenu, onDismissRequest = { selectionMenu = false }) {
+                                        val single = entries.singleOrNull { it.name in selected }
+                                        if (single?.regular == true) DropdownMenuItem(text = { Text("Preview / edit") }, onClick = {
+                                            selectionMenu = false; previewFile(profile, single)
+                                        })
+                                        listOf("Copy", "Move", "Delete").forEach { action ->
+                                            DropdownMenuItem(text = { Text(action, color = if (action == "Delete")
+                                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }, onClick = {
+                                                selectionMenu = false; requestManagement(profile, action, selected.toList())
+                                            })
+                                        }
                                     }
-                                    previewImage = null
-                                    previewBytes = null
-                                    previewPath = path
-                                    return@runOperation
                                 }
-                                val image = ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
-                                val bytes = withContext(Dispatchers.IO) {
-                                    WorkspaceFileOps(profile).readPreview(path,
-                                        if (image) WorkspaceFileOps.IMAGE_LIMIT else WorkspaceFileOps.TEXT_LIMIT) { job.ensureActive() }
+                            } else {
+                                TextButton(modifier = Modifier.weight(1f), onClick = { newName = ""; renameItem = null; nameAction = "New folder" }) {
+                                    Icon(Icons.Filled.CreateNewFolder, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(3.dp)); Text("Create", maxLines = 1)
                                 }
-                                previewImage = if (image) withContext(Dispatchers.Default) {
-                                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                                    require(bounds.outWidth > 0 && bounds.outHeight > 0)
-                                    var sample = 1
-                                    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
-                                    requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                                        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }))
-                                } else null
-                                editedText = if (image) "" else requireNotNull(WorkspaceFileOps.decodeText(bytes)) { "Not UTF-8 text" }
-                                previewBytes = bytes
-                                previewPath = path
+                                Box(Modifier.weight(1.35f), contentAlignment = Alignment.Center) {
+                                    Button(onClick = { uploadMenu = true }, modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+                                        Icon(Icons.Filled.CloudUpload, null, Modifier.size(20.dp))
+                                        Spacer(Modifier.width(5.dp)); Text("Upload", maxLines = 1)
+                                    }
+                                    DropdownMenu(expanded = uploadMenu, onDismissRequest = { uploadMenu = false }) {
+                                        DropdownMenuItem(text = { Text("Upload files") }, onClick = { uploadMenu = false; uploadPicker.launch(arrayOf("*/*")) })
+                                        DropdownMenuItem(text = { Text("Upload folder") }, onClick = { uploadMenu = false; folderPicker.launch(null) })
+                                    }
+                                }
+                                TextButton(modifier = Modifier.weight(1f), onClick = { selecting = true }) {
+                                    Icon(Icons.Filled.CheckBox, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(3.dp)); Text("Select", maxLines = 1)
+                                }
                             }
-                        }) { Text("Preview / edit") }
-                        for (action in listOf("Copy", "Move")) TextButton(enabled = !busy && selected.isNotEmpty(), onClick = {
-                            managementNames = selected.toList()
-                            managementTarget = WorkspacePath.parent(directory)
-                            managementAction = action
-                        }) { Text(action) }
-                        TextButton(enabled = !busy && selected.isNotEmpty(), onClick = {
-                            val names = selected.toList()
-                            runOperation {
-                                val job = currentCoroutineContext()[Job]!!
-                                deletionPlan = withContext(Dispatchers.IO) { WorkspaceFileOps(profile).inspect(directory, names) { job.ensureActive() } }
-                                managementNames = names
-                                managementAction = "Delete"
-                            }
-                        }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilledTonalButton(enabled = !busy, onClick = { uploadPicker.launch(arrayOf("*/*")) }) { Text("Upload files") }
-                        FilledTonalButton(enabled = !busy, onClick = { folderPicker.launch(null) }) { Text("Upload folder") }
-                        FilledTonalButton(enabled = !busy, onClick = { newName = ""; renameItem = null; nameAction = "New folder" }) { Text("Folder") }
-                        Button(enabled = !busy && selected.isNotEmpty(), onClick = {
-                            pendingDownload = entries.filter { (it.regular || it.folder) && it.name in selected }
-                            downloadPicker.launch(null)
-                        }) { Text("Download") }
+                        }
                     }
                 }
-                if (busy) {
+                if (profile == null && busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     TextButton(onClick = { runningJob?.cancel() }) { Text("Cancel operation") }
                 }
-                if (progressText.isNotEmpty()) Text(progressText)
-                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                if (progressText.isNotEmpty()) Text(progressText, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
     }
@@ -433,6 +642,70 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                 }
             }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { nameAction = null }) { Text("Cancel") } })
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WorkspaceFileTile(entry: WorkspaceEntry, grid: Boolean, selecting: Boolean,
+    selected: Boolean, enabled: Boolean, canSelect: Boolean, canOpen: Boolean,
+    onClick: () -> Unit, onSelect: () -> Unit, onDownload: () -> Unit,
+    onPreview: () -> Unit, onRename: () -> Unit, onManage: (String) -> Unit) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val supported = (entry.folder || entry.regular) && WorkspacePath.safeName(entry.name)
+    val details = remember(entry, context) {
+        val type = when {
+            entry.folder -> "Folder"
+            entry.regular -> android.text.format.Formatter.formatFileSize(context, entry.size)
+            else -> "Special file / link"
+        }
+        val date = if (entry.modified > 0) java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT)
+            .format(java.util.Date(entry.modified)) else ""
+        listOf(type, entry.permissions, date).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    Surface(shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().combinedClickable(enabled = enabled && (if (selecting) canSelect else canOpen || canSelect),
+            onClick = onClick, onLongClick = if (canSelect) onSelect else null)) {
+        Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selecting && canSelect) Checkbox(checked = selected, onCheckedChange = { onSelect() }, enabled = enabled)
+                else Surface(shape = RoundedCornerShape(11.dp), color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(40.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(if (entry.folder) Icons.Filled.Folder else Icons.Filled.Description, null,
+                            Modifier.size(27.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (!grid) Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else Spacer(Modifier.weight(1f))
+                Box {
+                    IconButton(enabled = enabled && supported, onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Actions for ${entry.name}") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (canSelect) DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; onDownload() })
+                        if (entry.regular) DropdownMenuItem(text = { Text("Preview / edit") }, onClick = { menu = false; onPreview() })
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
+                        if (canSelect) {
+                            listOf("Copy", "Move", "Delete").forEach { action ->
+                                DropdownMenuItem(text = { Text(action, color = if (action == "Delete")
+                                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
+                                    onClick = { menu = false; onManage(action) })
+                            }
+                            DropdownMenuItem(text = { Text("Select") }, onClick = { menu = false; onSelect() })
+                        }
+                    }
+                }
+            }
+            if (grid) Column(Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 6.dp)) {
+                Text(entry.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
