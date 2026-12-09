@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -260,7 +259,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                         }
                         Column(Modifier.weight(1f)) {
                             Text(if (selecting) "${selected.size} selected" else "Remote Workspace",
-                                style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (profile != null) Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Filled.Lock, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
@@ -270,7 +269,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                         }
                         if (profile != null) IconButton(enabled = !busy,
                             onClick = { runOperation { refresh(profile, directory) } }) { Icon(Icons.Filled.Refresh, "Refresh") }
-                        IconButton(enabled = !busy, onClick = { queueOpen = true }) {
+                        if (profile == null) IconButton(enabled = !busy, onClick = { queueOpen = true }) {
                             Icon(Icons.Filled.SwapVert, "Transfers")
                         }
                         Box {
@@ -279,6 +278,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                             }
                             DropdownMenu(expanded = workspaceMenu, onDismissRequest = { workspaceMenu = false }) {
                                 if (profile != null) {
+                                    DropdownMenuItem(text = { Text("Transfers") }, onClick = { workspaceMenu = false; queueOpen = true })
                                     DropdownMenuItem(text = { Text("Servers") }, onClick = { workspaceMenu = false; servers() })
                                     DropdownMenuItem(text = { Text("Project favorites") }, onClick = { workspaceMenu = false; favoritesOpen = true })
                                     DropdownMenuItem(text = { Text(if (directory in profile.favorites) "Remove from favorites" else "Add to favorites") },
