@@ -15,7 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
-/** Background discovery only. A locally approved transfer is the sole path to saving files. */
+/** Discover offers and queue only locally authorized automatic deliveries. */
 class RemoteInboxPollWorker(context: Context, params: WorkerParameters,
     private val cipher: CredentialCipher, private val notifications: AppNotifications
 ) : CoroutineWorker(context, params) {
@@ -57,6 +57,11 @@ class RemoteInboxPollWorker(context: Context, params: WorkerParameters,
             }
             ensureActive()
             if (!belongsToActiveProfile()) return@withContext Result.success()
+            for (offer in offers) {
+                ensureActive()
+                if (!belongsToActiveProfile()) return@withContext Result.success()
+                RemoteInboxSchedule.receiveAutomatically(applicationContext, store, config, offer)
+            }
             val count = store.cacheOffers(config, offers)
             if (count > 0) notifications.notifyRemoteInbox(count)
             Result.success()
@@ -66,11 +71,46 @@ class RemoteInboxPollWorker(context: Context, params: WorkerParameters,
 }
 
 internal object RemoteInboxSchedule {
+    fun receiveAutomatically(context: Context, store: RemoteInboxStore, config: RemoteInboxConfig, offer: RemoteOffer): Boolean {
+        if (ProfileRuntime.switching) return false
+        val id = store.approveAutomatically(config, offer) ?: return false
+        try {
+            val request = OneTimeWorkRequestBuilder<RemoteInboxWorker>()
+                .setInputData(workDataOf("localId" to id))
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .forProfile().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(profileWorkName("remote-inbox:$id"), ExistingWorkPolicy.KEEP, request)
+            return true
+        } catch (e: Exception) {
+            store.remove(id)
+            throw e
+        }
+    }
+
+    fun revokeAutomatic(context: Context, store: RemoteInboxStore) {
+        store.disableAutoReceive()
+        val manager = WorkManager.getInstance(context)
+        store.pending().forEach { id ->
+            if (runCatching { store.job(id).autoGrantId != null }.getOrDefault(false)) {
+                manager.cancelUniqueWork(profileWorkName("remote-inbox:$id"))
+            }
+        }
+    }
+
+    fun checkNow(context: Context) {
+        if (ProfileRuntime.switching) return
+        val request = OneTimeWorkRequestBuilder<RemoteInboxPollWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .forProfile().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(profileWorkName("remote-inbox-discovery-now"), ExistingWorkPolicy.KEEP, request)
+    }
+
     fun update(context: Context, enabled: Boolean) {
         if (ProfileRuntime.switching) return
         val manager = WorkManager.getInstance(context)
         val name = profileWorkName("remote-inbox-discovery")
-        if (!enabled) { manager.cancelUniqueWork(name); return }
+        if (!enabled) { manager.cancelUniqueWork(name); manager.cancelUniqueWork(profileWorkName("remote-inbox-discovery-now")); return }
         val request = PeriodicWorkRequestBuilder<RemoteInboxPollWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .forProfile().build()

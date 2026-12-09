@@ -28,7 +28,7 @@ class RemoteInboxWorker(context: Context, params: WorkerParameters,
         val localId = inputData.getString("localId") ?: return@withContext Result.failure()
         val store = RemoteInboxStore(applicationContext, cipher)
         val job = runCatching { store.job(localId) }.getOrNull() ?: return@withContext Result.failure()
-        if (!job.offer.valid() || !job.config.valid() || job.config != store.config()) {
+        if (!job.offer.valid() || !job.config.valid() || !store.authorized(job)) {
             store.remove(localId)
             return@withContext Result.failure()
         }
@@ -71,7 +71,7 @@ class RemoteInboxWorker(context: Context, params: WorkerParameters,
                                 ensureActive()
                                 if (isStopped || !belongsToActiveProfile()) throw kotlinx.coroutines.CancellationException()
                                 if (output.filePointer >= nextCheck) {
-                                    if (job.config != store.config()) throw kotlinx.coroutines.CancellationException()
+                                    if (!store.authorized(job)) throw kotlinx.coroutines.CancellationException()
                                     nextCheck = output.filePointer + 4L * 1024 * 1024
                                 }
                                 val n = stream.read(buffer)
@@ -91,7 +91,7 @@ class RemoteInboxWorker(context: Context, params: WorkerParameters,
                 return@withContext Result.failure(workDataOf("message" to "File verification failed"))
             }
             ensureActive()
-            if (!belongsToActiveProfile() || job.config != store.config()) return@withContext Result.failure()
+            if (!belongsToActiveProfile() || !store.authorized(job)) return@withContext Result.failure()
             val folder = destinationFolder(applicationContext, job)
             val temporaryName = "TeleDrive-$localId.partial"
             // An unfinished provider copy is not published under the final name.
@@ -104,13 +104,14 @@ class RemoteInboxWorker(context: Context, params: WorkerParameters,
                         val buffer = ByteArray(128 * 1024)
                         while (true) {
                             ensureActive()
+                            if (!store.authorized(job) || !belongsToActiveProfile()) throw kotlinx.coroutines.CancellationException()
                             val n = input.read(buffer); if (n < 0) break; out.write(buffer, 0, n)
                         }
                     }
                 }
                 require(document.length() == offer.size)
                 ensureActive()
-                require(belongsToActiveProfile() && job.config == store.config())
+                require(belongsToActiveProfile() && store.authorized(job))
                 require(folder.findFile(offer.name) == null) { "Destination already exists" }
                 require(document.renameTo(offer.name) && document.name == offer.name)
             } catch (e: Exception) {

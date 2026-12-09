@@ -55,7 +55,15 @@ internal data class RemoteInboxConfig(val origin: String, val token: String) {
 internal data class InboxSnapshot(val config: RemoteInboxConfig, val offers: List<RemoteOffer>)
 
 @Serializable
-internal data class ApprovedRemoteFile(val offer: RemoteOffer, val config: RemoteInboxConfig, val tree: String)
+internal data class ApprovedRemoteFile(val offer: RemoteOffer, val config: RemoteInboxConfig, val tree: String,
+    val autoGrantId: String? = null)
+
+@Serializable
+internal data class AutoReceiveGrant(val config: RemoteInboxConfig, val tree: String, val id: String) {
+    // Auto delivery is limited to the exact approved folder, not server-chosen subdirectories.
+    fun accepts(offer: RemoteOffer): Boolean = offer.valid() && offer.folder.isEmpty() &&
+        offer.size <= 512L * 1024 * 1024
+}
 
 internal object RemoteInboxProtocol {
     val json = Json { ignoreUnknownKeys = false }
@@ -75,6 +83,42 @@ internal object RemoteInboxProtocol {
 
 internal class RemoteInboxStore(context: Context, private val cipher: CredentialCipher) {
     private val directory = File(ProfileRuntime.noBackup(context), "remote_inbox").apply { mkdirs() }
+    private val appContext = context.applicationContext
+    private fun grantFile() = AtomicFile(File(directory, "auto-receive.bin"))
+    fun autoGrant(): AutoReceiveGrant? = synchronized(inboxLock) {
+        runCatching {
+            RemoteInboxProtocol.json.decodeFromString<AutoReceiveGrant>(read(grantFile())).takeIf {
+                it.config == config() && appContext.contentResolver.persistedUriPermissions.any { p ->
+                    p.uri == Uri.parse(it.tree) && p.isWritePermission
+                }
+            }
+        }.getOrNull()
+    }
+    fun enableAutoReceive(tree: Uri) = synchronized(inboxLock) {
+        val active = requireNotNull(config())
+        require(appContext.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission })
+        val folder = requireNotNull(DocumentFile.fromTreeUri(appContext, tree))
+        require(folder.isDirectory && folder.canWrite())
+        val grant = AutoReceiveGrant(active, tree.toString(), UUID.randomUUID().toString())
+        write(grantFile(), RemoteInboxProtocol.json.encodeToString(AutoReceiveGrant.serializer(), grant))
+        setBackground(true)
+    }
+    fun disableAutoReceive() = synchronized(inboxLock) { grantFile().delete() }
+    fun authorized(job: ApprovedRemoteFile): Boolean = synchronized(inboxLock) {
+        if (config() != job.config) false
+        else if (job.autoGrantId == null) true
+        else autoGrant()?.let { it.id == job.autoGrantId && it.tree == job.tree && it.accepts(job.offer) && backgroundEnabled() } == true
+    }
+    fun approveAutomatically(config: RemoteInboxConfig, offer: RemoteOffer): String? = synchronized(inboxLock) {
+        val grant = autoGrant() ?: return@synchronized null
+        if (grant.config != config || !backgroundEnabled() || !grant.accepts(offer) || !eligible(offer)) return@synchronized null
+        // Bound outstanding unattended work and avoid replacing any existing file.
+        if (pending().size >= 10) return@synchronized null
+        val folder = DocumentFile.fromTreeUri(appContext, Uri.parse(grant.tree)) ?: return@synchronized null
+        if (!folder.isDirectory || !folder.canWrite() || folder.findFile(offer.name) != null) return@synchronized null
+        approve(offer.id, ApprovedRemoteFile(offer, config, grant.tree, grant.id))
+        offer.id
+    }
     private fun configFile() = AtomicFile(File(directory, "connection.bin"))
     private fun jobFile(id: String): AtomicFile {
         require(UUID.fromString(id).toString() == id)
@@ -107,7 +151,7 @@ internal class RemoteInboxStore(context: Context, private val cipher: Credential
     fun setBackground(enabled: Boolean) {
         val flag = File(directory, "background.enabled")
         if (enabled) { check(config() != null); check(flag.createNewFile() || flag.exists()) }
-        else flag.delete()
+        else { disableAutoReceive(); flag.delete() }
     }
     fun cachedOffers(): List<RemoteOffer> = runCatching {
         val snapshot = RemoteInboxProtocol.json.decodeFromString<InboxSnapshot>(read(AtomicFile(File(directory, "offers.bin"))))
@@ -128,8 +172,9 @@ internal class RemoteInboxStore(context: Context, private val cipher: Credential
             InboxSnapshot.serializer(), InboxSnapshot(config, filtered)))
         return filtered.count { it.id !in previous }
     }
-    fun approve(id: String, job: ApprovedRemoteFile) {
-        require(job.offer.valid() && job.config.valid())
+    fun approve(id: String, job: ApprovedRemoteFile) = synchronized(inboxLock) {
+        require(id == job.offer.id && job.offer.valid() && job.config.valid() && authorized(job))
+        require(eligible(job.offer))
         write(jobFile(id), RemoteInboxProtocol.json.encodeToString(ApprovedRemoteFile.serializer(), job))
     }
     fun job(id: String): ApprovedRemoteFile =

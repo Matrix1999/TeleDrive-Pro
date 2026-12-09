@@ -47,6 +47,14 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
     var status by remember { mutableStateOf("Disconnected") }
     var offers by remember { mutableStateOf(store.cachedOffers()) }
     var background by remember { mutableStateOf(store.backgroundEnabled()) }
+    var autoGrant by remember { mutableStateOf(store.autoGrant()) }
+    var confirmAuto by remember { mutableStateOf<Uri?>(null) }
+    val autoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && runCatching {
+                context.contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }.isSuccess) confirmAuto = uri
+    }
     val offer = offers.firstOrNull()
     var chosenTree by remember { mutableStateOf<Uri?>(null) }
     var pending by remember { mutableStateOf(store.pending()) }
@@ -68,7 +76,12 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
                     when (event) {
                         is InboxEvent.Online -> { status = "Connected"; backoff = 1000L }
                         is InboxEvent.Offer -> {
-                            if (store.eligible(event.value) &&
+                            val received = runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    RemoteInboxSchedule.receiveAutomatically(context, store, active, event.value)
+                                }
+                            }.getOrDefault(false)
+                            if (!received && store.eligible(event.value) &&
                                 offers.none { it.id == event.value.id } && offers.size < 100)
                                 offers = offers + event.value
                         }
@@ -83,6 +96,7 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
     LaunchedEffect(Unit) {
         while (true) {
             pending = store.pending()
+            autoGrant = store.autoGrant()
             val cached = store.cachedOffers()
             offers = (offers + cached).filter { store.eligible(it) }.distinctBy { it.id }.take(500)
             delay(2000L)
@@ -90,7 +104,7 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
     }
     AlertDialog(onDismissRequest = onClose, title = { Text("Remote inbox") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Connect to your own HTTPS file-offer server. Review each incoming file and choose where to save it. No remote commands or automatic installs.")
+            Text("Receive files from your own HTTPS server. Approve individual files, or authorize one dedicated folder for automatic delivery. Received files are never executed or installed.")
             OutlinedTextField(origin, { origin = it }, label = { Text("HTTPS server origin") }, enabled = !listening, singleLine = true)
             OutlinedTextField(token, { token = it }, label = { Text("Pairing secret") }, enabled = !listening,
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -98,13 +112,24 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
             Row {
                 Switch(checked = background, enabled = config != null, onCheckedChange = { enabled ->
                     runCatching {
+                        if (!enabled) RemoteInboxSchedule.revokeAutomatic(context, store)
                         store.setBackground(enabled)
+                        autoGrant = store.autoGrant()
                         RemoteInboxSchedule.update(context, enabled)
                         background = enabled
                     }.onFailure { status = "Could not change background checks" }
                 })
-                Text("Check for offers in background (Android schedules checks; approval still required)")
+                Text("Check for offers in background (Android schedules checks)")
             }
+            Text(if (autoGrant != null) "Auto Receive enabled · dedicated folder authorized" else "Auto Receive off")
+            TextButton(enabled = config != null, onClick = {
+                if (autoGrant != null) {
+                    RemoteInboxSchedule.revokeAutomatic(context, store)
+                    autoGrant = null
+                    status = "Automatic receipt disabled"
+                } else autoPicker.launch(null)
+            }) { Text(if (autoGrant != null) "Disable Auto Receive" else "Choose Auto Receive folder") }
+            Text("Automatic files go only into the authorized folder, up to 512 MiB per file. No overwrites or remote folder paths. Background delivery may be delayed by Android.")
             TextButton(onClick = {
                 if (listening) { listening = false; offers = emptyList(); status = "Disconnected" }
                 else {
@@ -115,13 +140,16 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
                         if (runCatching { store.save(proposed) }.isSuccess) {
                             config = proposed; token = ""; listening = true; offers = emptyList()
                             background = store.backgroundEnabled()
+                            autoGrant = store.autoGrant()
                             RemoteInboxSchedule.update(context, background)
                         } else status = "Could not save server securely"
                     } else status = "Enter an HTTPS origin and a valid pairing secret"
                 }
             }) { Text(if (listening) "Disconnect" else "Connect") }
             TextButton(enabled = !listening && config != null, onClick = {
+                RemoteInboxSchedule.revokeAutomatic(context, store)
                 store.forget()
+                autoGrant = null
                 RemoteInboxSchedule.update(context, false)
                 background = false
                 store.pending().forEach { manager.cancelUniqueWork(profileWorkName("remote-inbox:$it")); store.remove(it) }
@@ -173,6 +201,23 @@ internal fun RemoteInboxDialog(onClose: () -> Unit) {
             }
         }
     }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
+    confirmAuto?.let { tree ->
+        AlertDialog(onDismissRequest = { confirmAuto = null },
+            title = { Text("Allow automatic file delivery?") },
+            text = { Text("Files from this saved HTTPS server will be downloaded without individual approval, only into the folder you just selected. Transfers are visible and cancelable. You can disable access at any time. Existing files will not be overwritten.") },
+            confirmButton = { TextButton(onClick = {
+                confirmAuto = null
+                runCatching {
+                    store.enableAutoReceive(tree)
+                    autoGrant = store.autoGrant()
+                    background = store.backgroundEnabled()
+                    RemoteInboxSchedule.update(context, true)
+                    RemoteInboxSchedule.checkNow(context)
+                }.onSuccess { status = "Auto Receive enabled" }
+                    .onFailure { status = "Could not authorize folder" }
+            }) { Text("Enable Auto Receive") } },
+            dismissButton = { TextButton(onClick = { confirmAuto = null }) { Text("Cancel") } })
+    }
 }
 
 private sealed interface InboxEvent {

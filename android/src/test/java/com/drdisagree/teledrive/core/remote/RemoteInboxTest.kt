@@ -18,6 +18,14 @@ class RemoteInboxTest {
         assertFalse(valid.copy(sha256 = "bad").valid())
         assertFalse(valid.copy(id = "wrong").valid())
     }
+    @Test fun autoReceiveAcceptsOnlyBoundedFlatOffers() {
+        val grant = AutoReceiveGrant(RemoteInboxConfig("https://example.org", "x".repeat(43)), "content://test/tree/dest", "grant")
+        val flat = valid.copy(folder = "")
+        assertTrue(grant.accepts(flat))
+        assertFalse(grant.accepts(valid))
+        assertFalse(grant.accepts(flat.copy(name = "../bad")))
+        assertFalse(grant.accepts(flat.copy(size = 512L * 1024 * 1024 + 1)))
+    }
     @Test fun onlyHttpsFixedOrigin() {
         val token = "x".repeat(43)
         assertTrue(RemoteInboxConfig("https://example.org", token).valid())

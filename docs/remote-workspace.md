@@ -56,9 +56,12 @@ review it before removing it. No guarantee of instant background execution is ma
 The optional companion uses authenticated HTTPS/WSS. While the Inbox screen is open,
 offers arrive via the WebSocket. Enable background checks to retain new offer metadata
 and receive notifications through WorkManager (15-minute minimum, actual timing
-controlled by Android). Background discovery never writes a phone file or accepts
-arbitrary commands. Choose the destination and approve an offer locally to initiate
-its persistent transfer. New server identities require a fresh background opt-in.
+controlled by Android). Manual approval remains the default. Optional Auto Receive
+requires an explicit local folder selection and confirmation, bound to the saved HTTPS
+server and pairing secret. Only flat offers up to 512 MiB are eligible; at most ten
+pending requests are allowed. Disable Auto Receive to revoke the grant. Transfers
+verify file size and SHA-256, are visible and cancelable, and never execute files.
+New server identities require fresh authorization. Android scheduling may delay delivery.
 The companion exposes only locally staged objects, not the VPS filesystem.
 Ordinary SFTP requires no companion. Neither remote feature adds Firebase, Cloudflare,
 D1 or R2.
