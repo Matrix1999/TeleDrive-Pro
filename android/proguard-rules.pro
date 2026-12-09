@@ -37,3 +37,10 @@
 # The release DEX smoke test calls these actual application entry points.
 -keep class com.drdisagree.teledrive.core.remote.WorkspaceProfile { *; }
 -keep class com.drdisagree.teledrive.core.remote.SftpWorkspace { *; }
+
+# JSch includes an optional desktop Unix-domain socket adapter. Android Remote
+# Workspace uses TCP SFTP, never that adapter or SSH agent forwarding. These
+# exact optional dependency warnings do not apply to the Android connection.
+-dontwarn org.newsclub.net.unix.AFUNIXServerSocketChannel
+-dontwarn org.newsclub.net.unix.AFUNIXSocketAddress
+-dontwarn org.newsclub.net.unix.AFUNIXSocketChannel
