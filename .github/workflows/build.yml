@@ -115,6 +115,7 @@ jobs:
               echo "Configured release certificate verified."
               printf '%s\n' "$actual" > release-assets/SIGNING_CERT_SHA256.txt
             fi
+            python3 .github/scripts/check-sftp-release.py "$apk"
             cp "$apk" release-assets/
           done
           printf 'Signing mode: %s\n' "$SIGNING_MODE" > release-assets/SIGNING.txt

@@ -23,3 +23,15 @@
 -keepclasseswithmembers class com.drdisagree.teledrive.data.remote.telegram.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# JSch loads SSH algorithms and authentication implementations by class name.
+# Keep Java implementations, excluding unused optional desktop and crypto providers.
+-keep class com.jcraft.jsch.jce.** { *; }
+-keep class com.jcraft.jsch.jbcrypt.** { *; }
+-keep class com.jcraft.jsch.jzlib.** { *; }
+-keep class com.jcraft.jsch.DH* { *; }
+-keep class com.jcraft.jsch.CipherNone { *; }
+-keep class com.jcraft.jsch.UserAuthNone { *; }
+-keep class com.jcraft.jsch.UserAuthPassword { *; }
+-keep class com.jcraft.jsch.UserAuthPublicKey { *; }
+-keep class com.jcraft.jsch.UserAuthKeyboardInteractive { *; }

@@ -79,6 +79,9 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
         runningJob = scope.launch {
             try { action() }
             catch (e: CancellationException) { error = "Operation cancelled."; throw e }
+            catch (e: WorkspaceConnectionException) {
+                error = e.message.orEmpty()
+            }
             catch (_: Exception) {
                 error = "Operation stopped. Some items may already have changed. Refresh and check the connection, permissions, destination and storage."
             } finally { busy = false; runningJob = null }

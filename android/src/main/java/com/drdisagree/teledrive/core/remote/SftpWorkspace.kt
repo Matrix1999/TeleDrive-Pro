@@ -8,6 +8,7 @@ import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
+import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.SftpProgressMonitor
 import com.jcraft.jsch.UserInfo
@@ -81,9 +82,14 @@ internal class WorkspaceProfiles(context: Context, private val cipher: Credentia
 
 /** A locally supplied fingerprint is mandatory. No trust-on-first-use or disabled verification. */
 internal class PinnedWorkspaceHostKey(private val expected: String) : HostKeyRepository {
-    override fun check(host: String, key: ByteArray): Int =
+    var mismatch: Boolean = false
+        private set
+    override fun check(host: String, key: ByteArray): Int {
         if (MessageDigest.isEqual(expected.toByteArray(), fingerprint(key).toByteArray()))
-            HostKeyRepository.OK else HostKeyRepository.CHANGED
+            return HostKeyRepository.OK
+        mismatch = true
+        return HostKeyRepository.CHANGED
+    }
     override fun add(hostkey: HostKey, ui: UserInfo?) = Unit
     override fun remove(host: String?, type: String?) = Unit
     override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
@@ -120,14 +126,44 @@ internal object WorkspacePath {
     fun parent(path: String): String = checked(path).substringBeforeLast('/').ifEmpty { "/" }
 }
 
+internal class WorkspaceConnectionException(message: String, cause: Throwable? = null) :
+    java.io.IOException(message, cause)
+
+internal fun workspaceConnectionError(error: Exception, hostMismatch: Boolean, sftpStage: Boolean): WorkspaceConnectionException {
+    val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
+    val messages = causes.mapNotNull { it.message }.joinToString(" ").lowercase(java.util.Locale.ROOT)
+    val message = when {
+        hostMismatch || "reject hostkey" in messages || "hostkey has been changed" in messages ->
+            "SSH host fingerprint mismatch. Verify the negotiated host key with your server provider."
+        causes.any { it is ReflectiveOperationException } ->
+            "SSH library initialization failed. Update TeleDrive to a corrected release."
+        "auth fail" in messages || "auth cancel" in messages || "authentication fail" in messages ->
+            "SSH authentication failed. Check the username, password or private key and server authentication policy."
+        causes.any { it is java.net.UnknownHostException } ->
+            "Server hostname could not be resolved. Check the address."
+        causes.any { it is java.net.SocketTimeoutException } || "timeout" in messages || "timed out" in messages ->
+            "SSH connection timed out. Check the network, server address, port and firewall."
+        "algorithm negotiation" in messages ->
+            "No compatible SSH algorithms. Check the server's supported secure SSH algorithms."
+        causes.any { it is java.net.ConnectException } || "connection refused" in messages ->
+            "SSH connection refused. Check the server address, port and SSH service."
+        sftpStage -> "SSH connected, but the SFTP subsystem could not be opened. Check server SFTP configuration."
+        else -> "SSH connection could not be established. Check server availability, credentials and host fingerprint."
+    }
+    return WorkspaceConnectionException(message, error)
+}
+
 /** Only SFTP, never exec, shell, port forwarding, or unattended actions. */
 internal class SftpWorkspace(private val profile: WorkspaceProfile) {
     fun <T> useConnection(action: (ChannelSftp) -> T): T {
         require(profile.valid() && !ProfileRuntime.switching)
         val jsch = JSch()
-        jsch.setHostKeyRepository(PinnedWorkspaceHostKey(profile.fingerprint))
+        val pinnedHost = PinnedWorkspaceHostKey(profile.fingerprint)
+        jsch.setHostKeyRepository(pinnedHost)
         val session = jsch.getSession(profile.user, profile.host, profile.port)
         var sftp: ChannelSftp? = null
+        var sshConnected = false
+        var sftpConnected = false
         try {
             session.setConfig("StrictHostKeyChecking", "yes")
             session.setConfig("PreferredAuthentications", if (profile.privateKey.isNotEmpty()) "publickey" else "password")
@@ -144,9 +180,14 @@ internal class SftpWorkspace(private val profile: WorkspaceProfile) {
             session.setServerAliveInterval(15_000)
             session.setServerAliveCountMax(3)
             session.connect(15_000)
+            sshConnected = true
             sftp = session.openChannel("sftp") as ChannelSftp
             sftp.connect(15_000)
+            sftpConnected = true
             return action(sftp)
+        } catch (e: JSchException) {
+            if (sftpConnected) throw e
+            throw workspaceConnectionError(e, pinnedHost.mismatch, sshConnected)
         } finally {
             sftp?.disconnect()
             session.disconnect()
