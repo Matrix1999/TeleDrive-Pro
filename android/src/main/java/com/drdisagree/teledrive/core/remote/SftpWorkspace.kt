@@ -1,0 +1,213 @@
+package com.drdisagree.teledrive.core.remote
+
+import android.content.Context
+import android.util.AtomicFile
+import com.drdisagree.teledrive.core.accounts.ProfileRuntime
+import com.drdisagree.teledrive.core.crypto.CredentialCipher
+import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.HostKey
+import com.jcraft.jsch.HostKeyRepository
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.SftpException
+import com.jcraft.jsch.SftpProgressMonitor
+import com.jcraft.jsch.UserInfo
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class WorkspaceProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    val host: String,
+    val port: Int = 22,
+    val user: String,
+    val fingerprint: String,
+    val password: String = "",
+    val privateKey: String = "",
+    val keyPassphrase: String = "",
+    val favorites: List<String> = emptyList()
+) {
+    override fun toString(): String = "WorkspaceProfile(id=$id, label=$label, host=$host, port=$port)"
+
+    fun valid(): Boolean = runCatching {
+        require(UUID.fromString(id).toString() == id)
+        require(label.isNotBlank() && label.length <= 100)
+        require(host.isNotBlank() && host.length <= 253 && host.none { it.isWhitespace() || it in "/@?#" })
+        require(port in 1..65535 && user.isNotBlank() && user.length <= 128 && user.none { it.isWhitespace() || it.isISOControl() })
+        require(fingerprint.matches(Regex("SHA256:[A-Za-z0-9+/]{43}")))
+        require((password.isNotEmpty() xor privateKey.isNotEmpty()))
+        require(password.length <= 4096 && privateKey.length <= 65536 && keyPassphrase.length <= 4096)
+        require(favorites.size <= 100 && favorites.distinct() == favorites && favorites.all { WorkspacePath.checked(it) == it })
+    }.isSuccess
+}
+
+internal class WorkspaceProfiles(context: Context, private val cipher: CredentialCipher) {
+    private val file = AtomicFile(File(ProfileRuntime.noBackup(context), "workspace_profiles.bin"))
+    fun list(): List<WorkspaceProfile> = synchronized(profileLock) {
+        if (!file.baseFile.exists()) return@synchronized emptyList()
+        val clear = cipher.decrypt(file.readFully())
+        try { Json.decodeFromString<List<WorkspaceProfile>>(clear.decodeToString()) }
+        finally { clear.fill(0) }
+    }
+    fun save(profile: WorkspaceProfile) = synchronized(profileLock) {
+        require(profile.valid())
+        write(list().filterNot { it.id == profile.id } + profile)
+    }
+    fun toggleFavorite(id: String, path: String): WorkspaceProfile = synchronized(profileLock) {
+        WorkspacePath.checked(path)
+        val profiles = list()
+        val current = profiles.first { it.id == id }
+        val updated = current.copy(favorites = if (path in current.favorites) current.favorites - path
+            else (current.favorites + path).takeLast(100))
+        write(profiles.map { if (it.id == id) updated else it })
+        updated
+    }
+    fun remove(id: String) = synchronized(profileLock) { write(list().filterNot { it.id == id }) }
+    private companion object { val profileLock = Any() }
+    private fun write(profiles: List<WorkspaceProfile>) {
+        val clear = Json.encodeToString(profiles).toByteArray()
+        val sealed = try { cipher.encrypt(clear) } finally { clear.fill(0) }
+        val output = file.startWrite()
+        try { output.write(sealed); file.finishWrite(output) }
+        catch (e: Exception) { file.failWrite(output); throw e }
+    }
+}
+
+/** A locally supplied fingerprint is mandatory. No trust-on-first-use or disabled verification. */
+internal class PinnedWorkspaceHostKey(private val expected: String) : HostKeyRepository {
+    override fun check(host: String, key: ByteArray): Int =
+        if (MessageDigest.isEqual(expected.toByteArray(), fingerprint(key).toByteArray()))
+            HostKeyRepository.OK else HostKeyRepository.CHANGED
+    override fun add(hostkey: HostKey, ui: UserInfo?) = Unit
+    override fun remove(host: String?, type: String?) = Unit
+    override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
+    override fun getKnownHostsRepositoryID() = "TeleDrive pinned host"
+    override fun getHostKey(): Array<HostKey> = emptyArray()
+    override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
+    companion object {
+        fun fingerprint(key: ByteArray): String = "SHA256:" +
+            Base64.getEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(key))
+    }
+}
+
+internal data class WorkspaceEntry(val name: String, val folder: Boolean, val regular: Boolean,
+    val size: Long, val modified: Long, val permissions: String)
+
+internal object WorkspacePath {
+    fun safeName(name: String): Boolean = name.isNotBlank() && name.length <= 255 &&
+        name != "." && name != ".." && name.none {
+            it.isISOControl() || it.code in setOf(47, 92, 42, 63, 91, 93)
+        }
+    fun localName(name: String): Boolean = safeName(name) &&
+        !name.endsWith(' ') && !name.endsWith('.') && name.none {
+            it.code in setOf(58, 60, 62, 124, 34) || Character.getType(it) == Character.FORMAT.toInt()
+        }
+    fun checked(path: String): String {
+        require(path.startsWith("/") && path.length <= 4096)
+        require(path == "/" || path.removePrefix("/").split('/').all(::safeName))
+        return path
+    }
+    fun child(parent: String, name: String): String {
+        require(safeName(name))
+        return checked(checked(parent).trimEnd('/') + "/" + name)
+    }
+    fun parent(path: String): String = checked(path).substringBeforeLast('/').ifEmpty { "/" }
+}
+
+/** Only SFTP, never exec, shell, port forwarding, or unattended actions. */
+internal class SftpWorkspace(private val profile: WorkspaceProfile) {
+    fun <T> useConnection(action: (ChannelSftp) -> T): T {
+        require(profile.valid() && !ProfileRuntime.switching)
+        val jsch = JSch()
+        jsch.setHostKeyRepository(PinnedWorkspaceHostKey(profile.fingerprint))
+        val session = jsch.getSession(profile.user, profile.host, profile.port)
+        var sftp: ChannelSftp? = null
+        try {
+            session.setConfig("StrictHostKeyChecking", "yes")
+            session.setConfig("PreferredAuthentications", if (profile.privateKey.isNotEmpty()) "publickey" else "password")
+            if (profile.privateKey.isNotEmpty()) {
+                val key = profile.privateKey.toByteArray()
+                val pass = profile.keyPassphrase.toByteArray()
+                try { jsch.addIdentity(profile.id, key, null, pass.takeIf { it.isNotEmpty() }) }
+                finally { key.fill(0); pass.fill(0) }
+            } else {
+                val secret = profile.password.toByteArray()
+                try { session.setPassword(secret) } finally { secret.fill(0) }
+            }
+            session.timeout = 30_000
+            session.setServerAliveInterval(15_000)
+            session.setServerAliveCountMax(3)
+            session.connect(15_000)
+            sftp = session.openChannel("sftp") as ChannelSftp
+            sftp.connect(15_000)
+            return action(sftp)
+        } finally {
+            sftp?.disconnect()
+            session.disconnect()
+            runCatching { jsch.removeAllIdentity() }
+        }
+    }
+
+    fun home(): String = useConnection { WorkspacePath.checked(it.realpath(".")) }
+    fun list(path: String): List<WorkspaceEntry> = useConnection { sftp ->
+        val result = mutableListOf<WorkspaceEntry>()
+        sftp.ls(WorkspacePath.checked(path)) { entry ->
+            val name = entry.filename
+            if (name != "." && name != "..") {
+                val a = entry.attrs
+                result.add(WorkspaceEntry(name, a.isDir && !a.isLink, a.isReg && !a.isLink,
+                    a.size, a.mTime.toLong() * 1000, a.permissionsString))
+            }
+            ChannelSftp.LsEntrySelector.CONTINUE
+        }
+        result.sortedWith(compareByDescending<WorkspaceEntry> { it.folder }.thenBy { it.name.lowercase() })
+    }
+
+    fun mkdir(path: String) = useConnection { it.mkdir(WorkspacePath.checked(path)) }
+
+    fun rename(from: String, to: String) = useConnection { sftp ->
+        val src = WorkspacePath.checked(from)
+        val dst = WorkspacePath.checked(to)
+        require(src != "/" && dst != "/" && WorkspacePath.parent(src) == WorkspacePath.parent(dst))
+        val attrs = sftp.lstat(src)
+        require(!attrs.isLink && (attrs.isReg || attrs.isDir))
+        requireAbsent(sftp, dst)
+        sftp.rename(src, dst)
+    }
+
+    fun download(path: String, output: OutputStream, progress: SftpProgressMonitor) = useConnection { sftp ->
+        val src = WorkspacePath.checked(path)
+        val attrs = sftp.lstat(src)
+        require(attrs.isReg && !attrs.isLink)
+        sftp.get(src, output, progress, ChannelSftp.OVERWRITE, 0)
+    }
+
+    fun upload(path: String, input: InputStream, progress: SftpProgressMonitor, complete: () -> Boolean) = useConnection { sftp ->
+        val dst = WorkspacePath.checked(path)
+        require(dst != "/")
+        requireAbsent(sftp, dst)
+        val temp = WorkspacePath.child(WorkspacePath.parent(dst), ".teledrive-${UUID.randomUUID()}.partial")
+        requireAbsent(sftp, temp)
+        var published = false
+        try {
+            sftp.put(input, temp, progress, ChannelSftp.OVERWRITE)
+            require(complete()) { "Upload interrupted" }
+            requireAbsent(sftp, dst)
+            sftp.rename(temp, dst)
+            published = true
+        } finally {
+            if (!published) runCatching { sftp.rm(temp) }
+        }
+    }
+
+    private fun requireAbsent(sftp: ChannelSftp, path: String) {
+        try { sftp.lstat(path); error("Destination already exists") }
+        catch (e: SftpException) { if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw e }
+    }
+}

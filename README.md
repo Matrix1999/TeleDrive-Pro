@@ -560,3 +560,7 @@ TDLib is BSL-1.0. The prebuilt Android wrapper (`tdlibx/td`) is Apache-2.0.
 <div align="center">
 <sub>TeleDrive is an independent project, not affiliated with or endorsed by Telegram.</sub>
 </div>
+
+## Remote Workspace (Android)
+
+Browse your own SFTP servers, manage projects and transfer selected files or folders. The optional Remote Inbox receives authenticated file offers for local approval. See the [Remote Workspace and signed-release setup](docs/remote-workspace.md) for security, Android scheduling, preview limits and signing requirements.

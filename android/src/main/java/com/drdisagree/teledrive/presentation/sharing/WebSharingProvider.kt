@@ -206,6 +206,16 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     var checkingHealth by remember { mutableStateOf(false) }
     var restoringFiles by remember { mutableStateOf(false) }
     var cloudTools by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val enabled = withContext(Dispatchers.IO) {
+            com.drdisagree.teledrive.core.remote.RemoteInboxStore(context.applicationContext, cipher).let {
+                it.backgroundEnabled() && it.config() != null
+            }
+        }
+        com.drdisagree.teledrive.core.remote.RemoteInboxSchedule.update(context.applicationContext, enabled)
+    }
+    var remoteWorkspaceOpen by remember { mutableStateOf(false) }
+    var remoteInboxOpen by remember { mutableStateOf(false) }
     var vaultOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var copyMode by remember { mutableStateOf(false) }
@@ -218,9 +228,13 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
         openHealth = { checkingHealth = true },
         openRestore = { restoringFiles = true },
         openTools = { cloudTools = true },
-        openVault = { vaultOpen = true }
+        openVault = { vaultOpen = true },
+        openRemoteInbox = { remoteInboxOpen = true },
+        openRemoteWorkspace = { remoteWorkspaceOpen = true }
     ), content = content)
 
+    if (remoteWorkspaceOpen) com.drdisagree.teledrive.presentation.remote.RemoteWorkspaceDialog { remoteWorkspaceOpen = false }
+    if (remoteInboxOpen) com.drdisagree.teledrive.presentation.remote.RemoteInboxDialog { remoteInboxOpen = false }
     if (vaultOpen) PrivateVaultScreen(chat, telegram, files, settings) { vaultOpen = false }
     if (cloudTools) CloudToolsScreen(chat, files, telegram, settings) { cloudTools = false }
     if (restoringFiles) RestoreCenterScreen(chat, files) { restoringFiles = false }

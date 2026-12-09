@@ -17,6 +17,9 @@ on:
       - website/**
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -118,6 +121,73 @@ jobs:
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/teledrive-release.jks"
+
+  publish-android:
+    name: Publish verified Android update
+    needs: android
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && vars.TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: TeleDrive-release-arm64
+          path: release-assets
+
+      - name: Check release eligibility and signer
+        env:
+          EXPECTED_SIGNER: ${{ vars.RELEASE_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(cat release-assets/SIGNING.txt)" = "Signing mode: configured"
+          expected=$(printf '%s' "$EXPECTED_SIGNER" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Configure RELEASE_CERT_SHA256 for the installed application's signing certificate."; exit 1; }
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          version=$(sed -n 's/^appVersion = "\([0-9][0-9.]*\)"$/\1/p' gradle/libs.versions.toml)
+          code=$(sed -n 's/^appVersionCode = "\([0-9][0-9]*\)"$/\1/p' gradle/libs.versions.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$code" =~ ^[0-9]+$ ]]
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          shopt -s nullglob
+          apks=(release-assets/*.apk)
+          test "${#apks[@]}" -eq 1
+          for apk in "${apks[@]}"; do
+            actual=$("$signer" verify --verbose --print-certs "$apk" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+            test "$actual" = "$expected" || { echo "::error::Signing certificate differs from the approved release key."; exit 1; }
+            badging=$("$aapt" dump badging "$apk" | sed -n '1p')
+            package=$(sed -n 's/^[[:space:]]*applicationId = "\([^"]*\)"$/\1/p' android/build.gradle.kts)
+            test -n "$package"
+            [[ "$badging" == *"name='$package'"* ]]
+            [[ "$badging" == *"versionCode='$code'"* ]]
+            [[ "$badging" == *"versionName='$version'"* ]]
+          done
+          printf '%s\n' "$expected" > release-assets/SIGNING_CERT_SHA256.txt
+          export VERSION="$version" VERSION_CODE="$code"
+          python3 .github/scripts/check-release-version.py
+          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+          printf '%s\n' "$code" > release-assets/RELEASE_VERSION_CODE.txt
+
+      - name: Publish versioned release
+        if: env.RELEASE_SKIP != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; immutable release assets are not replaced."
+            exit 0
+          fi
+          # Publish only a fully uploaded release. A failed upload leaves a draft.
+          gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "TeleDrive Pro $RELEASE_TAG" --generate-notes --draft
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
   windows:
     if: ${{ false }}

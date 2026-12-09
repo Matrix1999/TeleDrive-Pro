@@ -1,0 +1,81 @@
+# Remote Workspace (Android)
+
+Open Settings and choose **Remote Workspace**. Add a server with its hostname, SSH
+port, username, and a trusted OpenSSH SHA-256 host-key fingerprint obtained
+independently from your provider or an existing trusted session. Authenticate with
+a password or private key and optional passphrase. Test and save verifies the host
+key and authenticates before storing credentials. Each active Telegram profile has
+a separate encrypted local server list. Changing the server identity requires
+entering credentials again. There is no shell, terminal, command execution, port
+forwarding, password guessing, or externally triggered VPS management.
+
+## Files and projects
+
+Navigate to the authenticated account's home or root, use clickable breadcrumbs,
+filter the current folder, sort, show hidden files, and save project favorites.
+Select individual files or folders, upload/download batches and folders, create
+folders, rename, copy, move, or permanently delete a confirmed selection. Recursive
+deletion lists the selected tree before confirmation and checks that the selection
+has not changed. Copy/move/delete are foreground user actions; if a batch fails
+some operations may have completed. Symlinks and special files are not traversed
+or transferred. Ambiguous wildcard paths and invalid provider filenames are rejected.
+
+Preview small UTF-8 text and common images natively; edit text only after explicit
+confirmation. A saved edit preserves the original file in a sibling backup and
+checks that its bytes did not change. New edited files are owned by the authenticated
+account and preserve ordinary permission bits, not ownership or special mode bits.
+PDF and common audio/video previews use temporary app-private copies (32 MiB PDF,
+128 MiB media; supported codecs depend on the phone). Larger files can be downloaded.
+Text previews are limited to 512 KiB and images to 12 MiB.
+
+## Persistent transfers
+
+Android's document picker grants access to explicitly selected phone folders/files.
+Transfers save an encrypted per-profile manifest, completed-item cursor and a
+private staged partial file. WorkManager retains approved jobs through process
+restarts and network interruptions. For upload, the device first snapshots the
+selected source into private storage; a remote partial is checked against the
+local prefix before resuming, then read back before publication. Downloads compare
+a partial prefix against the original server file, verify source size and modification
+time, and check the destination copy before publication. A completion checkpoint
+allows recovery of an already published matching file. Folder plans are bounded
+to 2,000 entries and 32 levels per batch, including empty directories.
+The queue shows status, progress, pause/resume and completed-record removal.
+
+Staging requires free space in addition to the destination copy. Known existing
+files are never intentionally overwritten. Remote SFTP rename and Android document
+providers cannot guarantee atomic no-clobber behavior against another writer
+racing the final rename; avoid concurrent writers targeting the same name.
+Android may defer workers, restrict foreground-service runtime, or stop them when
+force-stopped. A canceled or quota-blocked job can be resumed from Transfers.
+A hard crash may leave a clearly named temporary file on the server or provider;
+review it before removing it. No guarantee of instant background execution is made.
+
+## Remote Inbox
+
+The optional companion uses authenticated HTTPS/WSS. While the Inbox screen is open,
+offers arrive via the WebSocket. Enable background checks to retain new offer metadata
+and receive notifications through WorkManager (15-minute minimum, actual timing
+controlled by Android). Background discovery never writes a phone file or accepts
+arbitrary commands. Choose the destination and approve an offer locally to initiate
+its persistent transfer. New server identities require a fresh background opt-in.
+The companion exposes only locally staged objects, not the VPS filesystem.
+Ordinary SFTP requires no companion. Neither remote feature adds Firebase, Cloudflare,
+D1 or R2.
+
+## Signed releases
+
+The master Build workflow prepares the release candidate and runs tests. Automatic
+publication is disabled by default. The repository owner must configure the existing
+application signing key via Actions secrets KEYSTORE (base64 keystore),
+KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD, set RELEASE_CERT_SHA256 to the
+installed app's signer certificate SHA-256 digest (public fingerprint), and explicitly
+enable TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES=true in Actions variables.
+Never paste a private key or its passwords into chat or commit them to Git.
+The publish job refuses temporary-key builds, mismatched certificates, wrong package,
+versions/checksums and older master commits. Each new version is published with its
+APK and checksum assets under a vX.Y.Z tag after the required build succeeds.
+Existing releases are not replaced. The existing in-app update checker discovers
+published GitHub releases and opens their release page. Android installs updates
+only when the application ID and signing certificate match the installed app and the
+version code is newer. No silent installation or signature bypass is implemented.

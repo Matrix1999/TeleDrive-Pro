@@ -51,6 +51,21 @@ class AppNotifications(
     }
 
     @SuppressLint("MissingPermission")
+    fun notifyRemoteInbox(count: Int) {
+        if (!hasPermission()) return
+        createChannels()
+        val notification = NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Remote Inbox")
+            .setContentText("$count new file offer(s). Open Settings → Remote inbox to review.")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(screenIntent(DESTINATION_FILES, 1081))
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(1081, notification) }
+    }
+
+    @SuppressLint("MissingPermission")
     fun notifyUpdate(title: String, message: String, version: String) {
         if (!hasPermission()) return
         val notification = NotificationCompat.Builder(context, CHANNEL_UPDATES)

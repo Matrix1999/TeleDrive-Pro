@@ -2,6 +2,18 @@
 
 Notable TeleDrive Pro changes, newest first. This history summarizes documented changes and verified repository commits; it is not an exhaustive historical release ledger. For usage and current limitations, see [README.md](README.md).
 
+## 1.10.0
+
+- Added Android Remote Workspace with independently pinned SSH host keys, encrypted server profiles, file navigation, search/sort, favorites and confirmed file management.
+- Added persistent SFTP file and folder transfers with resumable partial files, verified final copies, progress and pause/retry controls.
+- Added native bounded text, image, PDF and media previews; explicit UTF-8 text editing retains an original backup.
+- Added optional Remote Inbox companion with foreground WebSocket offers, opt-in scheduled background discovery and locally approved resumable downloads.
+- Added opt-in automatic GitHub release publication gated on the owner's signing certificate and monotonic version checks. See [Remote Workspace and release setup](docs/remote-workspace.md).
+
+## 1.9.9
+
+- Reconnect the existing Cloudflare sharing server automatically after registry recovery. Transient launch failures retry, with recovery and connectivity notifications; explicit pause and revocation checks remain enforced.
+
 ## 1.9.8
 
 - Added dedicated Android music player, Media3 background service and shared queue, media notification controls, mini-player, album art cache, audio effects, sleep timer, playlists and local encrypted listening history.

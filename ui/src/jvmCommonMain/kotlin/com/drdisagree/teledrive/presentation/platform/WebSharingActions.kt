@@ -10,7 +10,9 @@ data class WebSharingActions(
     val openHealth: () -> Unit = openSettings,
     val openRestore: () -> Unit = openSettings,
     val openTools: () -> Unit = openSettings,
-    val openVault: () -> Unit = openSettings
+    val openVault: () -> Unit = openSettings,
+    val openRemoteInbox: (() -> Unit)? = null,
+    val openRemoteWorkspace: (() -> Unit)? = null
 )
 
 val LocalWebSharingActions = staticCompositionLocalOf<WebSharingActions?> { null }

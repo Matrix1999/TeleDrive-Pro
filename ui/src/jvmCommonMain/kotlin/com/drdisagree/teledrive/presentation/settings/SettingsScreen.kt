@@ -111,6 +111,16 @@ fun SettingsScreen(
                 }
                 sectionLabels.filterNot { it.first in hiddenSections }.forEach { (section, title, subtitle) ->
                     if (section == SettingsSectionType.ABOUT && sharing != null) {
+                        if (matches("remote workspace", "VPS SFTP SSH server file manager")) {
+                            sharing.openRemoteWorkspace?.let { open ->
+                                add { SectionRow("Remote Workspace", "Browse and transfer VPS files over SFTP", Icons.Filled.CloudDownload, open) }
+                            }
+                        }
+                        if (matches("remote inbox", "server receive file transfer WebSocket")) {
+                            sharing.openRemoteInbox?.let { open ->
+                                add { SectionRow("Remote inbox", "Receive files from an authorized server", Icons.Filled.CloudDownload, open) }
+                            }
+                        }
                         if (matches("shared links", "password expiry downloads QR revoke")) add {
                             SectionRow("Shared links", "Manage active, expired and revoked links", Icons.Filled.Link, sharing.openManager)
                         }
