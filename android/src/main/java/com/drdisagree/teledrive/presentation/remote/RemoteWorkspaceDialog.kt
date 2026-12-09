@@ -586,7 +586,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     receiveConfirm?.let { (profile, source, tree) ->
         AlertDialog(onDismissRequest = { receiveConfirm = null },
             title = { Text("Enable SFTP Auto Receive?") },
-            text = { Text("Server: ${profile.label}\nOutgoing folder: $source\n\nExisting and new regular files in this dedicated remote folder will be received into the phone folder you selected. Hidden files, subfolders and files over 512 MiB are skipped. Nothing is deleted on the VPS or executed on the phone. Android controls background timing. Disable this authorization from the workspace menu at any time.") },
+            text = { Text("Server: ${profile.label}\nOutgoing folder: $source\n\nExisting and new regular files in this dedicated remote folder will be received into the phone folder you selected. Hidden files, subfolders and files over 2 GiB are skipped. Large files require sufficient free phone storage. Nothing is deleted on the VPS or executed on the phone. Android controls background timing. Disable this authorization from the workspace menu at any time.") },
             confirmButton = { TextButton(onClick = {
                 receiveConfirm = null
                 runOperation {

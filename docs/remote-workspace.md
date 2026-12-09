@@ -40,7 +40,10 @@ a partial prefix against the original server file, verify source size and modifi
 time, and check the destination copy before publication. A completion checkpoint
 allows recovery of an already published matching file. Folder plans are bounded
 to 2,000 entries and 32 levels per batch, including empty directories.
-The queue shows status, progress, pause/resume and completed-record removal.
+The queue shows transfer phase, actual byte progress, rate and estimated network
+transfer time, pause/resume and completed-record removal. Large transfers use a
+bounded size/heap-aware SFTP request window (16–128 requests). This is a heuristic,
+not a throughput guarantee; network loss, latency and the server still matter.
 
 Staging requires free space in addition to the destination copy. Known existing
 files are never intentionally overwritten. Remote SFTP rename and Android document
@@ -65,8 +68,9 @@ network is temporarily unavailable; the worker validates the canonical source an
 rejects the login home before scanning.
 No additional service, domain, certificate, pairing token or port is needed.
 
-Only non-hidden regular files directly in that outgoing folder, 1 byte to 512 MiB,
-are eligible. Stage completed files with a temporary hidden filename and then rename
+Only non-hidden regular files directly in that outgoing folder are eligible.
+New explicit authorizations permit 1 byte to 2 GiB; existing authorizations retain
+their original 512 MiB limit until disabled and explicitly enabled again. Stage completed files with a temporary hidden filename and then rename
 to the intended final name. The existing resumable transfer queue verifies source
 metadata and destination bytes. Files are not overwritten, executed or removed from
 the server. At most ten pending automatic transfers and five new jobs per scan;

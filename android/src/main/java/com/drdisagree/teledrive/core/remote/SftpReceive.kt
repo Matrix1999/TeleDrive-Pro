@@ -25,10 +25,12 @@ internal data class SftpReceiveGrant(
     val profileId: String,
     val identity: String,
     val source: String,
-    val tree: String
+    val tree: String,
+    val maxBytes: Long = 512L * 1024 * 1024
 ) {
     fun accepts(item: WorkspaceItem): Boolean = runCatching {
-        require(!item.directory && item.size in 1..512L * 1024 * 1024)
+        require(maxBytes in 1..2L * 1024 * 1024 * 1024)
+        require(!item.directory && item.size in 1..maxBytes)
         require(WorkspacePath.localName(item.relative) && !item.relative.startsWith('.'))
         require(item.remote == WorkspacePath.child(source, item.relative))
     }.isSuccess
@@ -98,7 +100,7 @@ internal class SftpReceiveStore(context: Context, private val cipher: Credential
         require(WorkspacePath.checked(source) != "/")
         require(WorkspaceProfiles(app, cipher).list().any { it.id == profile.id && it.identity() == profile.identity() })
         val proposed = SftpReceiveGrant(profileId = profile.id, identity = profile.identity(),
-            source = source, tree = tree.toString())
+            source = source, tree = tree.toString(), maxBytes = 2L * 1024 * 1024 * 1024)
         destination(proposed)
         // This is a local authorization, not a network operation. The worker
         // validates the actual canonical directory and login home before listing.

@@ -15,6 +15,16 @@ class SftpReceiveTest {
         assertFalse(grant.accepts(item.copy(remote = "/outgoing/.hidden", relative = ".hidden")))
         assertFalse(grant.accepts(item.copy(directory = true)))
         assertFalse(grant.accepts(item.copy(size = 512L * 1024 * 1024 + 1)))
+        val largeGrant = grant.copy(maxBytes = 2L * 1024 * 1024 * 1024)
+        assertTrue(largeGrant.accepts(item.copy(size = 1024L * 1024 * 1024)))
+        assertTrue(largeGrant.accepts(item.copy(size = 2L * 1024 * 1024 * 1024)))
+        assertFalse(largeGrant.accepts(item.copy(size = 2L * 1024 * 1024 * 1024 + 1)))
+        assertFalse(grant.copy(maxBytes = Long.MAX_VALUE).accepts(item))
+    }
+    @Test fun oldGrantKeepsOriginalSizeLimit() {
+        val json = kotlinx.serialization.json.Json.encodeToString(SftpReceiveGrant.serializer(), grant)
+        val old = kotlinx.serialization.json.Json.decodeFromString(SftpReceiveGrant.serializer(), json)
+        assertEquals(512L * 1024 * 1024, old.maxBytes)
     }
     @Test fun batchIsBoundToExactGrantAndDestination() {
         val batch = grant.batch(item)

@@ -14,6 +14,12 @@ import org.junit.Test
 
 /** A loopback-only SFTP fixture with an isolated temporary filesystem, never a real VPS. */
 class WorkspaceSftpIntegrationTest {
+    @Test fun requestBudgetIsBounded() {
+        assertEquals(16, workspaceBulkRequests(0, Long.MAX_VALUE))
+        assertEquals(32, workspaceBulkRequests(8L * 1024 * 1024, 256L * 1024 * 1024))
+        assertEquals(128, workspaceBulkRequests(1024L * 1024 * 1024, 256L * 1024 * 1024))
+        assertEquals(16, workspaceBulkRequests(Long.MAX_VALUE, 32L * 1024 * 1024))
+    }
     @Test fun actualSftpRoundTrip() {
         val tmp = Files.createTempDirectory("workspace-sftp-test").toFile()
         val root = tmp.resolve("files").apply { mkdir() }
@@ -65,6 +71,18 @@ class WorkspaceSftpIntegrationTest {
                 val tail = ByteArrayOutputStream()
                 sftp.get(partial, null, 3L).use { workspaceCopy(it, tail, {}) }
                 assertEquals("def", tail.toString("UTF-8"))
+            }
+
+            val payload = ByteArray(8 * 1024 * 1024).also { java.util.Random(42).nextBytes(it) }
+            client.useConnection(payload.size.toLong()) { sftp ->
+                assertEquals(workspaceBulkRequests(payload.size.toLong(), Runtime.getRuntime().maxMemory()), sftp.bulkRequests)
+                val path = "/destination/large-roundtrip.bin"
+                sftp.put(path, ChannelSftp.OVERWRITE).use { out ->
+                    payload.inputStream().use { workspaceCopy(it, out, {}) }
+                }
+                val received = ByteArrayOutputStream()
+                sftp.get(path).use { workspaceCopy(it, received, {}) }
+                assertArrayEquals(payload, received.toByteArray())
             }
 
             ops.copy("/", listOf("projects"), "/destination", tmp) {}

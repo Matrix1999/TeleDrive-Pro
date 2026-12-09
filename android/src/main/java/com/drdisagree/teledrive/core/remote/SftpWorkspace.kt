@@ -155,9 +155,20 @@ internal fun workspaceConnectionError(error: Exception, hostMismatch: Boolean, s
     return WorkspaceConnectionException(message, error)
 }
 
+/** Bounded in-flight request budget; chosen before channel connect allocates its pipe.
+ * A request is approximately 32 KiB. Keep ordinary browsing at the library default.
+ * This is a size/heap heuristic, not a measured bandwidth guarantee.
+ */
+internal fun workspaceBulkRequests(bytes: Long, heapBytes: Long): Int {
+    if (bytes < 1024L * 1024) return 16
+    val desired = if (bytes < 16L * 1024 * 1024) 32 else if (bytes < 128L * 1024 * 1024) 64 else 128
+    val budget = (heapBytes / 64 / (32 * 1024)).coerceIn(16L, 128L).toInt()
+    return minOf(desired, budget)
+}
+
 /** Only SFTP, never exec, shell, port forwarding, or unattended actions. */
 internal class SftpWorkspace(private val profile: WorkspaceProfile) {
-    fun <T> useConnection(action: (ChannelSftp) -> T): T {
+    fun <T> useConnection(transferBytes: Long = 0L, action: (ChannelSftp) -> T): T {
         require(profile.valid() && !ProfileRuntime.switching)
         val jsch = JSch()
         val pinnedHost = PinnedWorkspaceHostKey(profile.fingerprint)
@@ -184,6 +195,7 @@ internal class SftpWorkspace(private val profile: WorkspaceProfile) {
             session.connect(15_000)
             sshConnected = true
             sftp = session.openChannel("sftp") as ChannelSftp
+            sftp.setBulkRequests(workspaceBulkRequests(transferBytes, Runtime.getRuntime().maxMemory()))
             sftp.connect(15_000)
             sftpConnected = true
             return action(sftp)

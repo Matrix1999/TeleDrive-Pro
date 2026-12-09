@@ -20,23 +20,40 @@ internal fun WorkspaceQueueDialog(queue: WorkspaceQueue, onClose: () -> Unit) {
     val context = LocalContext.current
     var jobs by remember { mutableStateOf<List<WorkspaceBatch>>(emptyList()) }
     var states by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var fractions by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
     var status by remember { mutableStateOf("") }
     val manager = remember(context) { WorkManager.getInstance(context) }
     LaunchedEffect(queue) {
         while (true) {
             val data = withContext(Dispatchers.IO) {
                 val records = queue.list()
-                records to records.associate { job ->
+                val progress = mutableMapOf<String, Float>()
+                val labels = records.associate { job ->
                     val info = manager.getWorkInfosForUniqueWork(WorkspaceQueue.workName(job.id)).get()
                         .firstOrNull { !it.state.isFinished }
                     val bytes = info?.progress?.getLong("bytes", -1) ?: -1
                     val total = info?.progress?.getLong("total", -1) ?: -1
                     val state = info?.state?.name ?: if (job.index == job.items.size) "COMPLETE" else "PAUSED / RETRY"
-                    job.id to (state + if (bytes >= 0 && total >= 0) " · $bytes / $total bytes" else "")
+                    val phase = info?.progress?.getString("phase").orEmpty()
+                    val rate = info?.progress?.getLong("rate", 0) ?: 0
+                    val fraction = if (total > 0 && bytes >= 0) (bytes.toDouble() / total).coerceIn(0.0, 1.0) else 0.0
+                    progress[job.id] = if (job.index == job.items.size) 1f
+                        else ((job.index + fraction) / job.items.size).toFloat()
+                    val details = if (bytes >= 0 && total > 0) {
+                        val mb = "%.2f / %.2f MB · %d%%".format(bytes / 1e6, total / 1e6, (fraction * 100).toInt())
+                        val speed = if (rate > 0 && phase == "Transfer") {
+                            val seconds = (total - bytes).coerceAtLeast(0) / rate
+                            " · %.2f MB/s · ~%ds".format(rate / 1e6, seconds)
+                        } else ""
+                        " · $phase · $mb$speed"
+                    } else ""
+                    job.id to (state + details)
                 }
+                Triple(records, labels, progress)
             }
             jobs = data.first
             states = data.second
+            fractions = data.third
             delay(1500)
         }
     }
@@ -50,7 +67,7 @@ internal fun WorkspaceQueueDialog(queue: WorkspaceQueue, onClose: () -> Unit) {
                         Text(if (job.upload) "Upload" else "Download", style = MaterialTheme.typography.titleMedium)
                         Text("${job.index}/${job.items.size} · ${states[job.id].orEmpty()}")
                         Text(job.message, style = MaterialTheme.typography.bodySmall)
-                        LinearProgressIndicator(progress = { job.index.toFloat() / job.items.size }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(progress = { fractions[job.id] ?: 0f }, modifier = Modifier.fillMaxWidth())
                         Row {
                             if (job.index < job.items.size) {
                                 TextButton(enabled = states[job.id]?.startsWith("PAUSED") == true, onClick = { WorkspaceQueue.enqueue(context, job.id); status = "Transfer queued" }) { Text("Resume / retry") }

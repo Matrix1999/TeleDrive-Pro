@@ -77,11 +77,23 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                             queue.cleanPart(key)
                         }
                         var last = 0L
-                        fun progress(bytes: Long) {
+                        var lastBytes = 0L
+                        var phase = ""
+                        fun progress(bytes: Long, stage: String = "Transfer") {
                             val now = android.os.SystemClock.elapsedRealtime()
-                            if (now - last > 1000) {
+                            if (phase != stage || last == 0L || bytes < lastBytes) {
+                                phase = stage
                                 last = now
-                                setProgressAsync(workDataOf("bytes" to bytes, "total" to item.size, "file" to item.relative))
+                                lastBytes = bytes
+                                setProgressAsync(workDataOf("bytes" to bytes, "total" to item.size,
+                                    "file" to item.relative, "phase" to stage, "rate" to 0L))
+                                setForegroundAsync(foreground(batch, bytes, item.size))
+                            } else if (now - last >= 1000 || bytes == item.size) {
+                                val rate = ((bytes - lastBytes).coerceAtLeast(0) * 1000.0 / (now - last).coerceAtLeast(1)).toLong()
+                                last = now
+                                lastBytes = bytes
+                                setProgressAsync(workDataOf("bytes" to bytes, "total" to item.size,
+                                    "file" to item.relative, "phase" to stage, "rate" to rate))
                                 setForegroundAsync(foreground(batch, bytes, item.size))
                             }
                         }
@@ -104,7 +116,7 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                         (item.modified == 0L || doc.lastModified() == item.modified))
                                     requireNotNull(applicationContext.contentResolver.openInputStream(uri)).use { input ->
                                         FileOutputStream(part).use { out ->
-                                            workspaceCopy(input, out, ::stop) { require(it <= item.size); progress(it) }
+                                            workspaceCopy(input, out, ::stop) { require(it <= item.size); progress(it, "Preparing") }
                                             out.fd.sync()
                                         }
                                     }
@@ -112,7 +124,8 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                     ready.writeText(batch.index.toString())
                                 }
                                 require(part.length() == item.size)
-                                client.useConnection { sftp ->
+                                progress(0, "Connecting")
+                                client.useConnection(item.size) { sftp ->
                                     workspaceDirectory(sftp, WorkspacePath.parent(item.remote))
                                     val temp = WorkspacePath.child(WorkspacePath.parent(item.remote), ".teledrive-$key-${batch.index}.partial")
                                     val final = workspaceAttributes(sftp, item.remote)
@@ -127,6 +140,7 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                         val offset = attrs?.size ?: 0L
                                         if (attrs != null) {
                                             require(attrs.isReg && !attrs.isLink && offset <= part.length())
+                                            progress(0, "Checking resume")
                                             sftp.get(temp).use { remote ->
                                                 part.inputStream().use { local -> workspacePrefix(remote, local, offset, ::stop) }
                                             }
@@ -135,12 +149,14 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                             part.inputStream().use { input ->
                                                 var left = offset
                                                 while (left > 0) { val n = input.skip(left); require(n > 0); left -= n }
+                                                progress(offset)
                                                 sftp.put(temp, if (attrs == null) ChannelSftp.OVERWRITE else ChannelSftp.APPEND).use { out ->
                                                     workspaceCopy(input, out, ::stop) { progress(offset + it) }
                                                 }
                                             }
                                         }
                                         require(workspaceAttributes(sftp, temp)?.size == part.length())
+                                        progress(0, "Verifying upload")
                                         sftp.get(temp).use { remote ->
                                             part.inputStream().use { local -> workspacePrefix(remote, local, part.length(), ::stop) }
                                         }
@@ -172,7 +188,8 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                         checkpoint.writeText(batch.index.toString())
                                     }
                                     require(part.length() <= item.size && item.size - part.length() <= part.parentFile!!.usableSpace)
-                                    client.useConnection { sftp ->
+                                    progress(0, "Connecting")
+                                    client.useConnection(item.size) { sftp ->
                                         workspaceDirectory(sftp, WorkspacePath.parent(item.remote))
                                         fun verifySource() {
                                             val a = requireNotNull(workspaceAttributes(sftp, item.remote))
@@ -180,10 +197,14 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                         }
                                         verifySource()
                                         val offset = part.length()
-                                        if (offset > 0) sftp.get(item.remote).use { remote ->
-                                            part.inputStream().use { local -> workspacePrefix(remote, local, offset, ::stop) }
+                                        if (offset > 0) {
+                                            progress(0, "Checking resume")
+                                            sftp.get(item.remote).use { remote ->
+                                                part.inputStream().use { local -> workspacePrefix(remote, local, offset, ::stop) }
+                                            }
                                         }
                                         if (offset < item.size || !part.exists()) {
+                                            progress(offset)
                                             sftp.get(item.remote, null, offset).use { input ->
                                                 FileOutputStream(part, true).use { out ->
                                                     workspaceCopy(input, out, ::stop) { require(offset + it <= item.size); progress(offset + it) }
@@ -196,6 +217,7 @@ class WorkspaceTransferWorker(context: Context, params: WorkerParameters,
                                     require(part.length() == item.size)
                                     ready.writeText(batch.index.toString())
                                 }
+                                progress(0, "Saving and verifying")
                                 val final = target.findFile(name)
                                 if (final != null && batch.publishing) {
                                     require(final.isFile && final.length() == item.size)
