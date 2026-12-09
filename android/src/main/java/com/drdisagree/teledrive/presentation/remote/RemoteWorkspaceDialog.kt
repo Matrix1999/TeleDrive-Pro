@@ -51,6 +51,8 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     val receiveStore = remember(context, cipher) { SftpReceiveStore(context.applicationContext, cipher) }
     var receiveGrant by remember { mutableStateOf<SftpReceiveGrant?>(null) }
     var receiveStatus by remember { mutableStateOf("") }
+    var requestRootConfirm by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
+    var requestRootsOpen by remember { mutableStateOf(false) }
     var receiveSource by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
     var receiveConfirm by remember { mutableStateOf<Triple<WorkspaceProfile, String, android.net.Uri>?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -316,6 +318,17 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                             }
                             DropdownMenu(expanded = workspaceMenu, onDismissRequest = { workspaceMenu = false }) {
                                 if (receiveGrant != null) {
+                                    if (profile != null && receiveGrant?.profileId == profile.id &&
+                                        receiveGrant?.identity == profile.identity() && directory != "/" &&
+                                        directory !in receiveGrant?.requestRoots.orEmpty()) {
+                                        DropdownMenuItem(text = { Text("Allow direct requests from this folder") }, onClick = {
+                                            workspaceMenu = false
+                                            requestRootConfirm = profile to directory
+                                        })
+                                    }
+                                    DropdownMenuItem(text = { Text("Direct request folders") }, onClick = {
+                                        workspaceMenu = false; requestRootsOpen = true
+                                    })
                                     DropdownMenuItem(text = { Text("Check Auto Receive now") }, onClick = {
                                         workspaceMenu = false; SftpReceiveSchedule.checkNow(context); progress.value = "Auto Receive check queued"
                                     })
@@ -598,6 +611,31 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
+    }
+    if (requestRootsOpen) AlertDialog(onDismissRequest = { requestRootsOpen = false },
+        title = { Text("Direct request folders") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Only these folders can supply files referenced by remote requests. No file copies are needed on the VPS. Disable Auto Receive to revoke all access.")
+                val roots = receiveGrant?.requestRoots.orEmpty()
+                if (roots.isEmpty()) Text("No direct request folders approved.")
+                else roots.forEach { Text(it) }
+            }
+        }, confirmButton = { TextButton(onClick = { requestRootsOpen = false }) { Text("Close") } })
+    requestRootConfirm?.let { (profile, root) ->
+        AlertDialog(onDismissRequest = { requestRootConfirm = null },
+            title = { Text("Allow direct file requests?") },
+            text = { Text("Allow requests for regular files in $root and its subfolders on ${profile.label}, up to 2 GiB, to your already authorized phone folder. No new phone permission or per-file confirmation is needed. Files are read from their original paths, never executed or deleted. Only approve a folder containing files you intend to receive.") },
+            confirmButton = { TextButton(onClick = {
+                requestRootConfirm = null
+                runOperation {
+                    withContext(Dispatchers.IO) { receiveStore.addRequestRoot(profile, root) }
+                    receiveGrant = withContext(Dispatchers.IO) { receiveStore.grant() }
+                    SftpReceiveSchedule.checkNow(context)
+                    progress.value = "Direct request folder approved"
+                }
+            }) { Text("Allow folder") } },
+            dismissButton = { TextButton(onClick = { requestRootConfirm = null }) { Text("Cancel") } })
     }
     receiveConfirm?.let { (profile, source, tree) ->
         AlertDialog(onDismissRequest = { receiveConfirm = null },

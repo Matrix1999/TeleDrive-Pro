@@ -26,13 +26,24 @@ internal data class SftpReceiveGrant(
     val identity: String,
     val source: String,
     val tree: String,
-    val maxBytes: Long = 512L * 1024 * 1024
+    val maxBytes: Long = 512L * 1024 * 1024,
+    val requestRoots: List<String> = emptyList()
 ) {
+    fun allowsRequestedPath(path: String): Boolean = runCatching {
+        WorkspacePath.checked(path)
+        require(requestRoots.size <= 16)
+        require(path.removePrefix("/").split('/').none { it.startsWith('.') })
+        requestRoots.any { root ->
+            root != "/" && WorkspacePath.checked(root) == root && path.startsWith("$root/")
+        }
+    }.getOrDefault(false)
+
     fun accepts(item: WorkspaceItem): Boolean = runCatching {
         require(maxBytes in 1..2L * 1024 * 1024 * 1024)
         require(!item.directory && item.size in 1..maxBytes)
         require(WorkspacePath.localName(item.relative) && !item.relative.startsWith('.'))
-        require(item.remote == WorkspacePath.child(source, item.relative))
+        require(item.remote.substringAfterLast('/') == item.relative)
+        require(item.remote == WorkspacePath.child(source, item.relative) || allowsRequestedPath(item.remote))
     }.isSuccess
 
     fun accepts(batch: WorkspaceBatch): Boolean =
@@ -105,13 +116,34 @@ internal class SftpReceiveStore(context: Context, private val cipher: Credential
         // This is a local authorization, not a network operation. The worker
         // validates the actual canonical directory and login home before listing.
         // A temporary network failure must not silently discard the grant.
+        synchronized(lock) { saveGrant(proposed) }
+    }
+
+    fun addRequestRoot(profile: WorkspaceProfile, root: String) {
+        require(!ProfileRuntime.switching)
+        require(WorkspacePath.checked(root) != "/" && root.removePrefix("/").split('/').none { it.startsWith('.') })
+        val current = requireNotNull(grant())
+        require(current.profileId == profile.id && current.identity == profile.identity())
+        require(WorkspaceProfiles(app, cipher).list().any { it.id == profile.id && it.identity() == profile.identity() })
+        destination(current)
+        SftpWorkspace(profile).useConnection { sftp ->
+            require(root != sftp.realpath(".")) { "Select a dedicated project or media folder, not the login home." }
+            workspaceDirectory(sftp, root)
+        }
         synchronized(lock) {
+            require(grant() == current)
+            val roots = (current.requestRoots + root).distinct()
+            require(roots.size <= 16)
+            saveGrant(current.copy(requestRoots = roots, maxBytes = 2L * 1024 * 1024 * 1024))
+        }
+    }
+
+    private fun saveGrant(proposed: SftpReceiveGrant) {
             val clear = Json.encodeToString(SftpReceiveGrant.serializer(), proposed).toByteArray()
             val encrypted = try { cipher.encrypt(clear) } finally { clear.fill(0) }
             val out = file.startWrite()
             try { out.write(encrypted); file.finishWrite(out) }
             catch (e: Exception) { file.failWrite(out); throw e }
-        }
     }
 
     fun disable() = synchronized(lock) { file.delete(); statusFile.delete() }
@@ -119,7 +151,39 @@ internal class SftpReceiveStore(context: Context, private val cipher: Credential
     private companion object { val lock = Any() }
 }
 
-/** Read-only discovery of regular files in one locally authorized SFTP directory. */
+// Reference records contain just an exact source path, never instructions or commands.
+internal fun sftpRequestRecord(name: String): Boolean = runCatching {
+    val prefix = ".teledrive-request-"
+    require(name.startsWith(prefix) && name.endsWith(".path"))
+    val id = name.removePrefix(prefix).removeSuffix(".path")
+    UUID.fromString(id).toString() == id
+}.getOrDefault(false)
+
+private fun requestedItem(sftp: ChannelSftp, grant: SftpReceiveGrant, record: String): WorkspaceItem? {
+    val attrs = workspaceAttributes(sftp, record) ?: return null
+    if (!attrs.isReg || attrs.isLink || attrs.size !in 1..8192L) return null
+    val path = sftp.get(record).use { input ->
+        val buffer = ByteArray(8193)
+        var count = 0
+        while (count < buffer.size) {
+            val n = input.read(buffer, count, buffer.size - count)
+            if (n < 0) break
+            if (n == 0) return null
+            count += n
+        }
+        if (count.toLong() != attrs.size || count > 8192) return null
+        buffer.decodeToString(0, count, throwOnInvalidSequence = true).removeSuffix("\n")
+    }
+    if (!grant.allowsRequestedPath(path)) return null
+    val name = path.substringAfterLast('/')
+    if (!WorkspacePath.localName(name)) return null
+    workspaceDirectory(sftp, WorkspacePath.parent(path))
+    val source = workspaceAttributes(sftp, path) ?: return null
+    if (!source.isReg || source.isLink) return null
+    return WorkspaceItem(path, name, false, source.size, source.mTime.toLong()).takeIf(grant::accepts)
+}
+
+/** Read-only discovery of locally authorized regular files and bounded path references. */
 class SftpReceivePollWorker(context: Context, params: WorkerParameters,
     private val cipher: CredentialCipher
 ) : CoroutineWorker(context, params) {
@@ -149,24 +213,50 @@ class SftpReceivePollWorker(context: Context, params: WorkerParameters,
                         require(grant.source != sftp.realpath(".")) { "Choose a dedicated outgoing subfolder" }
                         workspaceDirectory(sftp, grant.source)
                         var seen = 0
+                        val references = mutableListOf<String>()
                         sftp.ls(grant.source) { entry ->
                             job.ensureActive()
                             if (isStopped || !belongsToActiveProfile() || store.grant() != grant)
                                 throw CancellationException()
                             val attrs = entry.attrs
                             val name = entry.filename
+                            if (grant.requestRoots.isNotEmpty() && attrs.isReg && !attrs.isLink &&
+                                attrs.size in 1..8192L && sftpRequestRecord(name) && references.size < 64) {
+                                references += WorkspacePath.child(grant.source, name)
+                            }
                             if (attrs.isReg && !attrs.isLink && WorkspacePath.localName(name) && !name.startsWith('.')) {
                                 val item = WorkspaceItem(WorkspacePath.child(grant.source, name), name, false,
                                     attrs.size, attrs.mTime.toLong())
                                 if (grant.accepts(item)) {
                                     val batch = grant.batch(item)
-                                    if (batch.id !in known && target.findFile(name) == null) candidates += batch
+                                    if (candidates.size < capacity && batch.id !in known && target.findFile(name) == null) candidates += batch
                                 }
                             }
                             seen++
-                            if (candidates.size >= capacity || seen >= 2000) ChannelSftp.LsEntrySelector.BREAK
+                            if (seen >= 2000) ChannelSftp.LsEntrySelector.BREAK
                             else ChannelSftp.LsEntrySelector.CONTINUE
                         }
+                        // Resolve only after ls returns; JSch channels cannot nest SFTP operations in an ls callback.
+                        val direct = mutableListOf<WorkspaceBatch>()
+                        for (record in references) {
+                            job.ensureActive()
+                            if (isStopped || !belongsToActiveProfile() || store.grant() != grant) throw CancellationException()
+                            val item = try { requestedItem(sftp, grant, record) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: IllegalArgumentException) { null }
+                                catch (_: java.nio.charset.CharacterCodingException) { null }
+                                catch (e: com.jcraft.jsch.SftpException) {
+                                    if (e.id in setOf(ChannelSftp.SSH_FX_NO_SUCH_FILE, ChannelSftp.SSH_FX_PERMISSION_DENIED)) null else throw e
+                                } ?: continue
+                            val batch = grant.batch(item)
+                            if (batch.id !in known && target.findFile(item.relative) == null &&
+                                direct.none { it.id == batch.id || it.items.single().relative == item.relative }) direct += batch
+                            if (direct.size >= capacity) break
+                        }
+                        // Explicit references take priority over ordinary outgoing files.
+                        val combined = (direct + candidates).distinctBy { it.items.single().relative }.take(capacity)
+                        candidates.clear()
+                        candidates.addAll(combined)
                     }
                     var queued = 0
                     for (batch in candidates) {

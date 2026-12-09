@@ -85,6 +85,29 @@ server identity invalidates the grant. Android may defer checks or transfers; th
 is background pull, not guaranteed instant push. Existing files already in the
 outgoing directory are eligible when authorization is granted.
 
+## Direct file references (zero-copy VPS staging)
+
+From an active workspace, navigate to a dedicated project or media directory and
+choose **Allow direct requests from this folder**. This expands the existing
+receive grant to that specific directory and descendants; the destination and
+saved SSH login are unchanged. The filesystem root and login home cannot be
+added. Up to 16 roots may be approved. Adding a root also explicitly permits
+files up to 2 GiB. No repeated phone folder picker or per-file confirmation is
+needed within approved roots.
+
+The existing outgoing directory also accepts hidden, small reference records
+named `.teledrive-request-<UUID>.path`. The record contains exactly one absolute
+path to a regular file inside an approved source root, optionally followed by a
+newline. A record is metadata only; no duplicate payload is needed. Publish
+the record only when the original source is stable. Unknown roots, hidden
+source paths, symlinks and invalid filenames are rejected. Source parent
+canonicalization and the regular-file/size/mtime checks still apply. The
+destination filename is the original basename. Requests never execute commands,
+change remote files, or overwrite existing local files. Keep records small and
+remove old request records on the VPS when no longer needed. The existing
+background scheduling limitations remain. Disable Auto Receive to revoke all
+source roots.
+
 ## Remote Inbox (optional HTTPS companion)
 
 The optional companion uses authenticated HTTPS/WSS. While the Inbox screen is open,

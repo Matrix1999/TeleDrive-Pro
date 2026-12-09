@@ -26,6 +26,21 @@ class SftpReceiveTest {
         val old = kotlinx.serialization.json.Json.decodeFromString(SftpReceiveGrant.serializer(), json)
         assertEquals(512L * 1024 * 1024, old.maxBytes)
     }
+    @Test fun directReferencesAreScopedAndBackwardCompatible() {
+        val requested = item.copy(remote = "/projects/media/test.txt")
+        assertFalse(grant.accepts(requested))
+        val scoped = grant.copy(requestRoots = listOf("/projects/media"))
+        assertTrue(scoped.accepts(requested))
+        assertTrue(scoped.accepts(scoped.batch(requested)))
+        assertFalse(scoped.accepts(requested.copy(remote = "/projects/media-other/test.txt")))
+        assertFalse(scoped.accepts(requested.copy(remote = "/projects/media/../test.txt")))
+        assertFalse(scoped.accepts(requested.copy(remote = "/projects/media/.hidden/test.txt")))
+        assertFalse(scoped.accepts(requested.copy(relative = "other.txt")))
+        assertFalse(grant.copy(requestRoots = listOf("/")).accepts(requested))
+        assertTrue(sftpRequestRecord(".teledrive-request-${UUID.randomUUID()}.path"))
+        assertFalse(sftpRequestRecord(".teledrive-request-../x.path"))
+        assertFalse(sftpRequestRecord("test.txt"))
+    }
     @Test fun batchIsBoundToExactGrantAndDestination() {
         val batch = grant.batch(item)
         assertTrue(batch.valid())
