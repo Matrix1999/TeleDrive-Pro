@@ -53,6 +53,7 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     var receiveStatus by remember { mutableStateOf("") }
     var requestRootConfirm by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
     var requestRootsOpen by remember { mutableStateOf(false) }
+    var requestReview by remember { mutableStateOf<List<String>?>(null) }
     var receiveSource by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
     var receiveConfirm by remember { mutableStateOf<Triple<WorkspaceProfile, String, android.net.Uri>?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -326,6 +327,17 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                                             requestRootConfirm = profile to directory
                                         })
                                     }
+                                    DropdownMenuItem(text = { Text("Receive requested files") }, onClick = {
+                                        workspaceMenu = false
+                                        runOperation {
+                                            val grant = requireNotNull(receiveStore.grant())
+                                            requestReview = withContext(Dispatchers.IO) {
+                                                val saved = store.list().first { it.id == grant.profileId && it.identity() == grant.identity }
+                                                val dest = receiveStore.destination(grant)
+                                                SftpRequestReview.list(saved, grant).filter { dest.findFile(it.substringAfterLast('/')) == null }
+                                            }
+                                        }
+                                    })
                                     DropdownMenuItem(text = { Text("Direct request folders") }, onClick = {
                                         workspaceMenu = false; requestRootsOpen = true
                                     })
@@ -611,6 +623,40 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
+    }
+    requestReview?.let { paths ->
+        AlertDialog(onDismissRequest = { requestReview = null },
+            title = { Text("Receive requested files") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Select the exact file you requested. It will be saved to your existing authorized phone folder, without creating a VPS copy.")
+                    if (paths.isEmpty()) Text("No new file requests.")
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(paths, key = { it }) { path ->
+                            Text(path, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = {
+                                requestReview = null
+                                runOperation {
+                                    withContext(Dispatchers.IO) {
+                                        val grant = requireNotNull(receiveStore.grant())
+                                        val saved = store.list().first { it.id == grant.profileId && it.identity() == grant.identity }
+                                        val dest = receiveStore.destination(grant)
+                                        require(dest.findFile(path.substringAfterLast('/')) == null)
+                                        val plan = SftpRequestReview.prepare(saved, grant, path)
+                                        require(receiveStore.grant() == grant)
+                                        require(queue.list().none { it.profileId == plan.profileId && it.tree == plan.tree &&
+                                            !it.upload && it.index < it.items.size && it.items.drop(it.index).any { item -> item.remote == path || item.relative == plan.items.single().relative } })
+                                        queue.write(plan)
+                                        WorkspaceQueue.enqueue(context, plan.id)
+                                    }
+                                    queueOpen = true
+                                }
+                            }) { Text("Receive this file") }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton(onClick = { requestReview = null }) { Text("Close") } })
     }
     if (requestRootsOpen) AlertDialog(onDismissRequest = { requestRootsOpen = false },
         title = { Text("Direct request folders") },

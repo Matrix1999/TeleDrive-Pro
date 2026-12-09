@@ -159,7 +159,13 @@ internal fun sftpRequestRecord(name: String): Boolean = runCatching {
     UUID.fromString(id).toString() == id
 }.getOrDefault(false)
 
-private fun requestedItem(sftp: ChannelSftp, grant: SftpReceiveGrant, record: String): WorkspaceItem? {
+internal fun reviewableRequestPath(path: String): Boolean = runCatching {
+    WorkspacePath.checked(path)
+    require(path != "/" && path.removePrefix("/").split('/').none { it.startsWith('.') })
+    require(WorkspacePath.localName(path.substringAfterLast('/')))
+}.isSuccess
+
+private fun readRequestPath(sftp: ChannelSftp, record: String): String? {
     val attrs = workspaceAttributes(sftp, record) ?: return null
     if (!attrs.isReg || attrs.isLink || attrs.size !in 1..8192L) return null
     val path = sftp.get(record).use { input ->
@@ -174,13 +180,60 @@ private fun requestedItem(sftp: ChannelSftp, grant: SftpReceiveGrant, record: St
         if (count.toLong() != attrs.size || count > 8192) return null
         buffer.decodeToString(0, count, throwOnInvalidSequence = true).removeSuffix("\n")
     }
+    return path.takeIf(::reviewableRequestPath)
+}
+
+private fun requestedItem(sftp: ChannelSftp, grant: SftpReceiveGrant, record: String): WorkspaceItem? {
+    val path = readRequestPath(sftp, record) ?: return null
     if (!grant.allowsRequestedPath(path)) return null
     val name = path.substringAfterLast('/')
-    if (!WorkspacePath.localName(name)) return null
     workspaceDirectory(sftp, WorkspacePath.parent(path))
     val source = workspaceAttributes(sftp, path) ?: return null
     if (!source.isReg || source.isLink) return null
     return WorkspaceItem(path, name, false, source.size, source.mTime.toLong()).takeIf(grant::accepts)
+}
+
+/** Unapproved references are displayed as text only. No source read occurs until
+ * the device user explicitly selects an individual request. */
+internal object SftpRequestReview {
+    fun list(profile: WorkspaceProfile, grant: SftpReceiveGrant): List<String> {
+        require(profile.id == grant.profileId && profile.identity() == grant.identity)
+        return SftpWorkspace(profile).useConnection { sftp ->
+            workspaceDirectory(sftp, grant.source)
+            val records = mutableListOf<String>()
+            var seen = 0
+            sftp.ls(grant.source) { entry ->
+                val a = entry.attrs
+                if (a.isReg && !a.isLink && a.size in 1..8192L && sftpRequestRecord(entry.filename))
+                    records += WorkspacePath.child(grant.source, entry.filename)
+                seen++
+                if (records.size >= 64 || seen >= 2000) ChannelSftp.LsEntrySelector.BREAK
+                else ChannelSftp.LsEntrySelector.CONTINUE
+            }
+            records.mapNotNull { record ->
+                try { readRequestPath(sftp, record) }
+                catch (_: IllegalArgumentException) { null }
+                catch (_: java.nio.charset.CharacterCodingException) { null }
+                catch (e: com.jcraft.jsch.SftpException) {
+                    if (e.id in setOf(ChannelSftp.SSH_FX_NO_SUCH_FILE, ChannelSftp.SSH_FX_PERMISSION_DENIED)) null else throw e
+                }
+            }.distinct()
+        }
+    }
+
+    // Only called by the foreground UI after a local, explicit selection.
+    fun prepare(profile: WorkspaceProfile, grant: SftpReceiveGrant, path: String): WorkspaceBatch {
+        require(profile.id == grant.profileId && profile.identity() == grant.identity)
+        require(reviewableRequestPath(path))
+        val item = SftpWorkspace(profile).useConnection { sftp ->
+            workspaceDirectory(sftp, WorkspacePath.parent(path))
+            val a = requireNotNull(workspaceAttributes(sftp, path))
+            require(a.isReg && !a.isLink && a.size in 1..2L * 1024 * 1024 * 1024)
+            WorkspaceItem(path, path.substringAfterLast('/'), false, a.size, a.mTime.toLong())
+        }
+        return WorkspaceBatch(profileId = profile.id, identity = profile.identity(), upload = false,
+            tree = grant.tree, items = listOf(item), message = "User selected direct request")
+    }
 }
 
 /** Read-only discovery of locally authorized regular files and bounded path references. */
