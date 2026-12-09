@@ -39,12 +39,14 @@ adb push "${apks[0]}" "$device_apk" >/dev/null
 adb push "$tmp/dex/classes.dex" "$device_probe" >/dev/null
 adb shell chmod 444 "$device_apk" "$device_probe"
 passed=0
-while read -r port pin password; do
+# Keep the fixture input separate from adb's stdin; normalize terminal CRLF.
+while read -r port pin password <&3; do
     ports+=("$port")
-    adb reverse "tcp:$port" "tcp:$port" >/dev/null
-    timeout 180 adb shell "CLASSPATH=$device_probe:$device_apk app_process /system/bin SftpAndroidSmoke $port $pin $password" | tee "$tmp/result.txt"
+    echo "Running SFTP runtime fixture $((passed+1))/3"
+    adb reverse "tcp:$port" "tcp:$port" </dev/null >/dev/null
+    timeout 180 adb shell -T -n "CLASSPATH=$device_probe:$device_apk app_process /system/bin SftpAndroidSmoke $port $pin $password" </dev/null | tr -d '\r' | tee "$tmp/result.txt"
     grep -qx SFTP_ANDROID_SMOKE_PASS "$tmp/result.txt"
     passed=$((passed+1))
-done < "$tmp/fixture.txt"
+done 3< "$tmp/fixture.txt"
 test "$passed" -eq 3
 echo 'Android release DEX: RSA, ECDSA and ED25519 SFTP tests passed.'
