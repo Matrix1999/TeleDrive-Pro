@@ -155,6 +155,7 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.okhttp)
     implementation(libs.jsch)
+    implementation(libs.bcprov)
     implementation(libs.androidx.exifinterface)
     implementation(libs.zip4j)
     implementation(libs.zxing.core)

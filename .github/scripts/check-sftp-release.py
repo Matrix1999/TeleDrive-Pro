@@ -4,6 +4,8 @@ import sys
 import zipfile
 
 REQUIRED = {
+    "JSch", "Session", "KeyExchange", "HostKeyRepository",
+    "bc/SignatureEd25519", "bc/KeyPairGenEdDSA", "bc/XDH",
     "jce/Random", "UserAuthNone", "UserAuthPassword", "UserAuthPublicKey",
     "DHEC256", "DHG14256", "DHGEX256", "jce/AES128CTR", "jce/AES256GCM",
     "jce/HMACSHA256", "jce/SignatureECDSA256", "jce/SignatureRSASHA256",

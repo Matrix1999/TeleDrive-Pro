@@ -136,7 +136,9 @@ internal fun workspaceConnectionError(error: Exception, hostMismatch: Boolean, s
         hostMismatch || "reject hostkey" in messages || "hostkey has been changed" in messages ->
             "SSH host fingerprint mismatch. Verify the negotiated host key with your server provider."
         causes.any { it is ReflectiveOperationException } ->
-            "SSH library initialization failed. Update TeleDrive to a corrected release."
+            "SSH library initialization failed (" +
+                causes.filterIsInstance<ReflectiveOperationException>().first().javaClass.simpleName +
+                "). Update TeleDrive to a corrected release."
         "auth fail" in messages || "auth cancel" in messages || "authentication fail" in messages ->
             "SSH authentication failed. Check the username, password or private key and server authentication policy."
         causes.any { it is java.net.UnknownHostException } ->

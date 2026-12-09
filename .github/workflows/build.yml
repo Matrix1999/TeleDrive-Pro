@@ -143,9 +143,43 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/teledrive-release.jks"
 
+  sftp-android-runtime:
+    name: SFTP runtime on Android (release DEX)
+    needs: android
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: TeleDrive-release-arm64
+          path: release-assets
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Enable KVM for the isolated Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test the actual signed APK on Android 13
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash .github/scripts/test-sftp-android.sh
+
   publish-android:
     name: Publish verified Android update
-    needs: android
+    needs: [android, sftp-android-runtime]
     # Official publishing uses the pinned public release certificate unless explicitly overridden.
     # Set TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES=false to pause automatic publishing.
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && (vars.TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES == '' || vars.TELEDRIVE_AUTO_PUBLISH_SIGNED_RELEASES == 'true')

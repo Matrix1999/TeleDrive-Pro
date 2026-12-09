@@ -24,14 +24,16 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# JSch loads SSH algorithms and authentication implementations by class name.
-# Keep Java implementations, excluding unused optional desktop and crypto providers.
+# JSch's core uses package-private reflective constructors. Keeping only algorithm
+# names is insufficient: the caller must remain in the same runtime package.
+# Exclude optional desktop agents, logging adapters and unused Kerberos auth.
+-keeppackagenames com.jcraft.jsch.**
+-keep class !com.jcraft.jsch.JUnixSocketFactory,!com.jcraft.jsch.PageantConnector,!com.jcraft.jsch.Log4j2Logger,!com.jcraft.jsch.Slf4jLogger,!com.jcraft.jsch.UserAuthGSSAPIWithMIC,com.jcraft.jsch.* { *; }
 -keep class com.jcraft.jsch.jce.** { *; }
+-keep class com.jcraft.jsch.bc.** { *; }
 -keep class com.jcraft.jsch.jbcrypt.** { *; }
 -keep class com.jcraft.jsch.jzlib.** { *; }
--keep class com.jcraft.jsch.DH* { *; }
--keep class com.jcraft.jsch.CipherNone { *; }
--keep class com.jcraft.jsch.UserAuthNone { *; }
--keep class com.jcraft.jsch.UserAuthPassword { *; }
--keep class com.jcraft.jsch.UserAuthPublicKey { *; }
--keep class com.jcraft.jsch.UserAuthKeyboardInteractive { *; }
+
+# The release DEX smoke test calls these actual application entry points.
+-keep class com.drdisagree.teledrive.core.remote.WorkspaceProfile { *; }
+-keep class com.drdisagree.teledrive.core.remote.SftpWorkspace { *; }
