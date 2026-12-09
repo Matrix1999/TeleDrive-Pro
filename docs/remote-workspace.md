@@ -108,14 +108,6 @@ remove old request records on the VPS when no longer needed. The existing
 background scheduling limitations remain. Disable Auto Receive to revoke all
 source roots.
 
-For a source outside an approved root, open **Receive requested files** from the
-workspace menu. The app lists the exact requested paths as text. Select
-**Receive this file** for a single path; no project-folder configuration,
-new login or destination picker is required. The selected transfer uses the
-existing explicit-download queue and validates the regular file and canonical
-parent before reading its contents. It is not unattended access to arbitrary
-paths. Previously approved roots retain their automatic behavior.
-
 ## Remote Inbox (optional HTTPS companion)
 
 The optional companion uses authenticated HTTPS/WSS. While the Inbox screen is open,

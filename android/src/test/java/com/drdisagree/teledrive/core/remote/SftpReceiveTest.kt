@@ -26,16 +26,6 @@ class SftpReceiveTest {
         val old = kotlinx.serialization.json.Json.decodeFromString(SftpReceiveGrant.serializer(), json)
         assertEquals(512L * 1024 * 1024, old.maxBytes)
     }
-    @Test fun unapprovedRequestIsOnlyReviewableNotAutomaticallyAccepted() {
-        val path = "/projects/video/movie.mp4"
-        assertTrue(reviewableRequestPath(path))
-        assertFalse(grant.accepts(item.copy(remote = path, relative = "movie.mp4")))
-        assertFalse(reviewableRequestPath("/"))
-        assertFalse(reviewableRequestPath("/projects/../movie.mp4"))
-        assertFalse(reviewableRequestPath("/projects/.hidden/movie.mp4"))
-        assertFalse(reviewableRequestPath("/projects/a*.mp4"))
-        assertFalse(reviewableRequestPath("relative.mp4"))
-    }
     @Test fun directReferencesAreScopedAndBackwardCompatible() {
         val requested = item.copy(remote = "/projects/media/test.txt")
         assertFalse(grant.accepts(requested))
