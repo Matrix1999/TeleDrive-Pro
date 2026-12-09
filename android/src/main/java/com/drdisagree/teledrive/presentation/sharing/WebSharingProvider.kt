@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitCancellation
+import com.drdisagree.teledrive.core.common.AppNotifications
 import kotlinx.coroutines.flow.first
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
@@ -90,6 +92,7 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
     val cipher = koinInject<CredentialCipher>()
     val credentials = remember(context, cipher) { TunnelCredentials(context.applicationContext, cipher) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val notifications = koinInject<AppNotifications>()
     val recovery = remember(store, telegram, settings, keys, crypto) {
         ShareRecovery(context.applicationContext, store, telegram, settings, keys, crypto)
     }
@@ -125,10 +128,6 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
                 break
             } catch (_: Exception) {
                 recoveryMessage = "Could not read your sharing backup from Telegram. Existing links have not been replaced."
-                val domain = store.domain
-                if (store.activeChat != chat || !store.cloudflare ||
-                    ShareStore.normalizeDomain(domain) != domain || !credentials.has(chat, domain) ||
-                    !store.automaticSharing(chat, domain)) break
                 recoveryMessage += " Retrying automatically when the app is open."
             } finally {
                 recoveryStage = null
@@ -139,6 +138,25 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
         }
     }
     val readyChat = recoveredChat?.takeIf { it == chat && auth == TelegramAuthState.Ready }
+    val serverStatus by ShareServerService.status.collectAsStateWithLifecycle()
+    // A separate progress notification makes recovery visible, but never claims
+    // that a public origin is available before the authoritative journal is verified.
+    LaunchedEffect(chat, auth, readyChat, serverStatus, recoveryMessage, lifecycle) {
+        val drive = chat ?: return@LaunchedEffect
+        val domain = store.domain
+        if (readyChat != null || serverStatus == ShareServerService.RUNNING ||
+            (auth != TelegramAuthState.Ready && auth != TelegramAuthState.Initializing &&
+                auth != TelegramAuthState.Uninitialized) ||
+            store.activeChat != drive || !store.cloudflare ||
+            ShareStore.normalizeDomain(domain) != domain ||
+            !store.automaticSharing(drive, domain) ||
+            store.pendingRevocations(drive).isNotEmpty() || !credentials.has(drive, domain) ||
+            recoveryMessage.startsWith("Sharing requires a recovery passphrase")) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            notifications.showSharingRecovery()
+            try { awaitCancellation() } finally { notifications.clearSharingRecovery() }
+        }
+    }
     // Do not launch a foreground service from an invisible activity or from a stale
     // account. Manual Stop persists across activity recreation; a copy request resumes it.
     LaunchedEffect(readyChat, lifecycle, credentials) {
@@ -147,31 +165,39 @@ internal fun ProvideWebSharing(content: @Composable () -> Unit) {
             var retryDelay = 1_000L
             while (!ProfileRuntime.switching) {
                 val domain = store.domain
-                if (store.activeChat != drive || !store.cloudflare ||
-                    ShareStore.normalizeDomain(domain) != domain ||
-                    !store.automaticSharing(drive, domain) ||
-                    store.pendingRevocations(drive).isNotEmpty() ||
-                    !credentials.has(drive, domain)) {
+                fun eligible(): Boolean =
+                    !ProfileRuntime.switching && telegram.authState.value == TelegramAuthState.Ready &&
+                        store.activeChat == drive && store.cloudflare && store.domain == domain &&
+                        ShareStore.normalizeDomain(domain) == domain &&
+                        store.automaticSharing(drive, domain) &&
+                        store.pendingRevocations(drive).isEmpty() && credentials.has(drive, domain)
+
+                if (!eligible()) {
+                    retryDelay = 1_000L
                     delay(2_000)
                     continue
                 }
-                when (ShareServerService.status.value) {
-                    ShareServerService.RUNNING -> retryDelay = 1_000L
-                    ShareServerService.STARTING, ShareServerService.STOPPING -> Unit
-                    ShareServerService.STOPPED -> {
-                        // Re-check persisted intent after the delay so a manual Stop cannot
-                        // race this automatic launch.
-                        delay(retryDelay)
-                        if (store.activeChat == drive && store.cloudflare && store.domain == domain &&
-                            store.automaticSharing(drive, domain) && store.pendingRevocations(drive).isEmpty() &&
-                            credentials.has(drive, domain) && ShareServerService.status.value == ShareServerService.STOPPED) {
-                            runCatching { ShareServerService.start(context, drive, enableAutomatic = false) }
-                            retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
-                        }
+                val status = ShareServerService.status.value
+                if (status == ShareServerService.RUNNING) {
+                    retryDelay = 1_000L
+                    delay(2_000)
+                } else if (ShareServerService.canRetryStartup(status)) {
+                    // First attempt is immediate after recovery/on resume. Only retry
+                    // failed attempts with backoff; manual stop and stale profiles are
+                    // rechecked immediately before every launch.
+                    if (eligible()) {
+                        try {
+                            ShareServerService.start(context, drive, enableAutomatic = false)
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* A transient launch failure is retried. */ }
                     }
-                    else -> Unit // Configuration failures require explicit retry, not a restart loop.
+                    delay(retryDelay)
+                    retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+                } else {
+                    // Starting/stopping or a configuration failure. Never spin on an
+                    // invalid token, missing connector, or explicitly paused server.
+                    delay(2_000)
                 }
-                delay(2_000)
             }
         }
     }

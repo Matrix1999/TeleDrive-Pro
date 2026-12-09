@@ -55,13 +55,15 @@ internal class ShareServerService : Service() {
         notifications.createChannels()
         val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = NotificationCompat.Builder(this, AppNotifications.CHANNEL_STREAMING)
+        val notificationBuilder = NotificationCompat.Builder(this, AppNotifications.CHANNEL_STREAMING)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("TeleDrive sharing server")
+            .setContentText("Connecting…")
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .addAction(0, "Stop server", stop)
-            .build()
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notificationBuilder.build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (server != null) return START_NOT_STICKY
 
@@ -71,8 +73,9 @@ internal class ShareServerService : Service() {
             intent == null || intent.getLongExtra(EXTRA_CHAT, 0L) != chatId ||
             intent.getStringExtra(EXTRA_DOMAIN) != store.domain ||
             intent.getBooleanExtra(EXTRA_CLOUDFLARE, false) != store.cloudflare ||
+            (store.cloudflare && !store.automaticSharing(chatId, store.domain)) ||
             store.pendingRevocations(chatId).isNotEmpty()) {
-            state.value = "Sharing is not ready. Verify the active drive and pending revocations."
+            state.value = NOT_READY
             stopSelf()
             return START_NOT_STICKY
         }
@@ -99,7 +102,7 @@ internal class ShareServerService : Service() {
             listener.bind(address)
         } catch (_: Exception) {
             listener.close()
-            state.value = "Could not start the server on port ${ShareStore.PORT}."
+            state.value = BIND_FAILED
             stopSelf()
             return START_NOT_STICKY
         }
@@ -122,6 +125,17 @@ internal class ShareServerService : Service() {
             val connector = NativeTunnel(applicationContext)
             tunnel = connector
             scope.launch(Dispatchers.IO) { connector.run(token) }
+            scope.launch {
+                TunnelConsole.status.collect { tunnelStatus ->
+                    if (server === http) {
+                        runCatching {
+                            getSystemService(android.app.NotificationManager::class.java).notify(
+                                NOTIFICATION_ID, notificationBuilder.setContentText(tunnelStatus).build()
+                            )
+                        }
+                    }
+                }
+            }
         }
         scope.launch {
             telegram.authState.collect { auth ->
@@ -154,6 +168,12 @@ internal class ShareServerService : Service() {
         const val STOPPED = "Stopped"
         const val STARTING = "Starting sharing server"
         const val STOPPING = "Stopping sharing server"
+        const val NOT_READY = "Sharing is not ready. Verify the active drive and pending revocations."
+        const val LAUNCH_FAILED = "Could not start sharing server."
+        val BIND_FAILED = "Could not start the server on port ${ShareStore.PORT}."
+
+        internal fun canRetryStartup(status: String): Boolean =
+            status == STOPPED || status == NOT_READY || status == LAUNCH_FAILED || status == BIND_FAILED
         private const val STOP = "com.drdisagree.teledrive.STOP_SHARING"
         private const val NOTIFICATION_ID = 1078
         private const val EXTRA_CHAT = "sharing_chat"
@@ -172,6 +192,7 @@ internal class ShareServerService : Service() {
             val store = ShareStore(context)
             check(!ProfileRuntime.switching && chatId != 0L && store.activeChat == chatId)
             check(store.pendingRevocations(chatId).isEmpty()) { "Retry pending revocations first." }
+            if (store.cloudflare && !enableAutomatic) check(store.automaticSharing(chatId, store.domain))
             if (store.cloudflare && enableAutomatic) store.setAutomaticSharing(chatId, store.domain, true)
             if (state.value == RUNNING) {
                 check(activeDrive == chatId && activeOrigin.value == if (store.cloudflare) store.domain else null)
@@ -185,7 +206,7 @@ internal class ShareServerService : Service() {
                     .putExtra(EXTRA_CHAT, chatId).putExtra(EXTRA_DOMAIN, store.domain)
                     .putExtra(EXTRA_CLOUDFLARE, store.cloudflare))
             } catch (e: Exception) {
-                state.value = "Could not start sharing server."
+                state.value = LAUNCH_FAILED
                 throw e
             }
         }

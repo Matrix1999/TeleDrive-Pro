@@ -70,6 +70,26 @@ class AppNotifications(
         }
     }
 
+    @SuppressLint("MissingPermission")
+    fun showSharingRecovery() {
+        if (!hasPermission()) return
+        createChannels()
+        val notification = NotificationCompat.Builder(context, CHANNEL_STREAMING)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("TeleDrive sharing server")
+            .setContentText("Restoring existing share links…")
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_SHARE_RECOVERY, notification)
+        }
+    }
+
+    fun clearSharingRecovery() {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_SHARE_RECOVERY)
+    }
+
     private fun skipIntent(version: String): PendingIntent {
         val intent = Intent(context, UpdateSkipReceiver::class.java)
             .putExtra(EXTRA_VERSION, version)
@@ -170,5 +190,6 @@ class AppNotifications(
         const val NOTIFICATION_ID_PUBLISH = 1005
         const val NOTIFICATION_ID_STREAM = 1006
         const val NOTIFICATION_ID_FREE_UP_SPACE = 1007
+        private const val NOTIFICATION_ID_SHARE_RECOVERY = 1079
     }
 }
