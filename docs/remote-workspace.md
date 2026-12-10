@@ -33,6 +33,21 @@ PDF and common audio/video previews use temporary app-private copies (32 MiB PDF
 128 MiB media; supported codecs depend on the phone). Larger files can be downloaded.
 Text previews are limited to 512 KiB and images to 12 MiB.
 
+## Compress a folder to the phone
+
+From a folder's action menu select **ZIP to phone** (DEFLATE) or **7z to phone**
+(LZMA2). Reuse the existing authorized destination, or select another phone
+folder. The selected tree is inspected and its regular-file bytes streamed via
+SFTP into an archive in app cache, then copied and read back before publication.
+Nested and empty directories are retained; unsupported names, symlinks and
+special files are rejected. Source metadata is checked before/after reads and
+the tree is rechecked before publication. No VPS archive or shell is needed.
+The original files remain unchanged. Existing destination archives are not
+intentionally overwritten. This is a cancelable foreground operation, not a
+resumable background archive job. The original file bytes still cross the
+network; compression saves destination space, not SFTP bandwidth. Allow enough
+free phone storage for the archive and its destination copy.
+
 ## Persistent transfers
 
 Android's document picker grants access to explicitly selected phone folders/files.

@@ -127,6 +127,47 @@ internal class WorkspaceFileOps(private val profile: WorkspaceProfile) {
             }
         }
 
+    /** Explicit read-only archive of a selected folder. Stream into a local seekable file. */
+    fun archive(parent: String, name: String, format: WorkspaceArchiveFormat, output: File,
+                stop: () -> Unit, progress: (Long, Long) -> Unit = { _, _ -> }) {
+        require(WorkspacePath.localName(name))
+        val plan = inspect(parent, listOf(name), stop)
+        require(plan.firstOrNull()?.folder == true)
+        require(plan.all { node -> node.relative.split('/').all(WorkspacePath::localName) })
+        val total = plan.filterNot { it.folder }.fold(0L) { sum, node ->
+            require(node.size >= 0 && node.size <= Long.MAX_VALUE - sum)
+            sum + node.size
+        }
+        require(total <= output.parentFile!!.usableSpace) { "Not enough space for archive" }
+        try {
+            client.useConnection(total) { sftp ->
+                require(inspect(sftp, parent, listOf(name), stop) == plan) { "Folder changed before archive" }
+                var done = 0L
+                writeWorkspaceArchive(output, format, plan, stop) { node, sink ->
+                    workspaceDirectory(sftp, WorkspacePath.parent(node.path))
+                    checkNode(sftp, node)
+                    var received = 0L
+                    sftp.get(node.path).use { input ->
+                        workspaceCopy(input, sink, stop) {
+                            require(it <= node.size)
+                            received = it
+                            progress(done + it, total)
+                        }
+                    }
+                    require(received == node.size)
+                    checkNode(sftp, node)
+                    done += received
+                }
+                require(inspect(sftp, parent, listOf(name), stop) == plan) { "Folder changed during archive" }
+                require(done == total)
+                stop()
+            }
+        } catch (e: Exception) {
+            output.delete()
+            throw e
+        }
+    }
+
     fun readPreview(path: String, maxBytes: Int, stop: () -> Unit): ByteArray = client.useConnection { sftp ->
         workspaceDirectory(sftp, WorkspacePath.parent(path))
         readBounded(sftp, path, maxBytes, stop)

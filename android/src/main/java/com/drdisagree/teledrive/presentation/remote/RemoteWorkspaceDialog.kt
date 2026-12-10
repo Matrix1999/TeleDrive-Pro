@@ -53,6 +53,8 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     var receiveStatus by remember { mutableStateOf("") }
     var requestRootConfirm by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
     var requestRootsOpen by remember { mutableStateOf(false) }
+    var archiveRequest by remember { mutableStateOf<WorkspaceArchiveRequest?>(null) }
+    var archiveChoosing by remember { mutableStateOf(false) }
     var receiveSource by remember { mutableStateOf<Pair<WorkspaceProfile, String>?>(null) }
     var receiveConfirm by remember { mutableStateOf<Triple<WorkspaceProfile, String, android.net.Uri>?>(null) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -150,6 +152,68 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
         } else receiveStatus = ""
     }
 
+    fun saveArchive(request: WorkspaceArchiveRequest, tree: android.net.Uri) = runOperation {
+        val job = currentCoroutineContext()[Job]!!
+        val resolver = context.contentResolver
+        val result = withContext(Dispatchers.IO) {
+            val name = "${request.name}.${request.format.extension}"
+            require(WorkspacePath.localName(name))
+            require(resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission })
+            val target = requireNotNull(androidx.documentfile.provider.DocumentFile.fromTreeUri(context, tree))
+            require(target.isDirectory && target.canWrite() && target.findFile(name) == null) { "Destination already exists or cannot be written" }
+            val stage = java.io.File.createTempFile("workspace-archive-", ".part", context.cacheDir)
+            var temp: androidx.documentfile.provider.DocumentFile? = null
+            var published = false
+            try {
+                progress.value = "Preparing archive…"
+                var lastUpdate = 0L
+                WorkspaceFileOps(request.profile).archive(request.parent, request.name, request.format, stage,
+                    { job.ensureActive() }) { done, total ->
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastUpdate >= 500 || done == total) {
+                        lastUpdate = now
+                        progress.value = "Compressing · ${android.text.format.Formatter.formatFileSize(context, done)} / ${android.text.format.Formatter.formatFileSize(context, total)}"
+                    }
+                }
+                job.ensureActive()
+                require(resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission })
+                progress.value = "Saving and verifying archive…"
+                val partialName = "TeleDrive-${UUID.randomUUID()}.partial"
+                val partial = requireNotNull(target.createFile("application/octet-stream", partialName))
+                temp = partial
+                require(partial.name == partialName)
+                requireNotNull(resolver.openOutputStream(partial.uri, "w")).use { out ->
+                    stage.inputStream().use { input -> workspaceCopy(input, out, { job.ensureActive() }) }
+                }
+                require(partial.length() == stage.length())
+                requireNotNull(resolver.openInputStream(partial.uri)).use { input ->
+                    stage.inputStream().use { local -> workspacePrefix(input, local, stage.length(), { job.ensureActive() }) }
+                }
+                job.ensureActive()
+                require(resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission })
+                require(target.findFile(name) == null)
+                require(partial.renameTo(name))
+                published = true
+                require(partial.name == name)
+                "$name · ${android.text.format.Formatter.formatFileSize(context, stage.length())}"
+            } finally {
+                stage.delete()
+                if (!published) runCatching { temp?.delete() }
+            }
+        }
+        progress.value = "Saved: $result"
+    }
+    val archivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val request = archiveRequest
+        archiveRequest = null
+        archiveChoosing = false
+        if (tree != null && request != null) {
+            if (runCatching { context.contentResolver.takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }.isSuccess) {
+                saveArchive(request, tree)
+            } else error = "Could not authorize the destination folder."
+        }
+    }
     val receivePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         val source = receiveSource
         receiveSource = null
@@ -246,6 +310,13 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
     }
     fun requestManagement(profile: WorkspaceProfile, action: String, names: List<String>) {
         if (busy || names.isEmpty()) return
+        if (action == "ZIP to phone" || action == "7z to phone") {
+            val name = names.singleOrNull() ?: return
+            if (entries.none { it.name == name && it.folder } || !WorkspacePath.localName(name)) return
+            archiveRequest = WorkspaceArchiveRequest(profile, directory, name,
+                if (action == "ZIP to phone") WorkspaceArchiveFormat.ZIP else WorkspaceArchiveFormat.SEVEN_Z)
+            return
+        }
         if (action == "Delete") {
             runOperation {
                 val job = currentCoroutineContext()[Job]!!
@@ -637,6 +708,22 @@ internal fun RemoteWorkspaceDialog(onClose: () -> Unit) {
             }) { Text("Allow folder") } },
             dismissButton = { TextButton(onClick = { requestRootConfirm = null }) { Text("Cancel") } })
     }
+    archiveRequest?.let { request ->
+        if (!archiveChoosing) AlertDialog(onDismissRequest = { archiveRequest = null },
+            title = { Text("Compress to .${request.format.extension}") },
+            text = { Text("Create ${request.name}.${request.format.extension} on your phone. Files are streamed from the VPS and compressed locally. Original files stay unchanged. Keep this workspace open until it finishes.") },
+            confirmButton = {
+                val grant = receiveGrant
+                if (grant != null && grant.profileId == request.profile.id && grant.identity == request.profile.identity()) {
+                    TextButton(onClick = {
+                        archiveRequest = null
+                        saveArchive(request, android.net.Uri.parse(grant.tree))
+                    }) { Text("Save to Auto Receive folder") }
+                }
+                TextButton(onClick = { archiveChoosing = true; archivePicker.launch(null) }) { Text("Choose folder") }
+            },
+            dismissButton = { TextButton(onClick = { archiveRequest = null }) { Text("Cancel") } })
+    }
     receiveConfirm?.let { (profile, source, tree) ->
         AlertDialog(onDismissRequest = { receiveConfirm = null },
             title = { Text("Enable SFTP Auto Receive?") },
@@ -823,6 +910,10 @@ private fun WorkspaceFileTile(entry: WorkspaceEntry, grid: Boolean, selecting: B
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (canSelect) DropdownMenuItem(text = { Text("Download") }, onClick = { menu = false; onDownload() })
+                        if (entry.folder && canSelect) {
+                            DropdownMenuItem(text = { Text("ZIP to phone") }, onClick = { menu = false; onManage("ZIP to phone") })
+                            DropdownMenuItem(text = { Text("7z to phone") }, onClick = { menu = false; onManage("7z to phone") })
+                        }
                         if (entry.regular) DropdownMenuItem(text = { Text("Preview / edit") }, onClick = { menu = false; onPreview() })
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                         if (canSelect) {
@@ -889,3 +980,6 @@ private fun WorkspaceProfileEditor(initial: WorkspaceProfile?, onCancel: () -> U
         }, confirmButton = { TextButton(enabled = proposed.valid(), onClick = { onSave(proposed) }) { Text("Test and save") } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } })
 }
+
+private data class WorkspaceArchiveRequest(val profile: WorkspaceProfile, val parent: String,
+    val name: String, val format: WorkspaceArchiveFormat)

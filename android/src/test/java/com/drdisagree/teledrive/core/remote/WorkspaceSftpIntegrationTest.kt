@@ -96,6 +96,35 @@ class WorkspaceSftpIntegrationTest {
                 assertArrayEquals(payload, received.toByteArray())
             }
 
+            root.resolve("projects/empty").mkdir()
+            val zipArchive = tmp.resolve("projects.zip")
+            ops.archive("/", "projects", WorkspaceArchiveFormat.ZIP, zipArchive, {})
+            java.util.zip.ZipFile(zipArchive).use { zip ->
+                assertTrue(zip.getEntry("projects/empty/").isDirectory)
+                assertEquals("updated", zip.getInputStream(zip.getEntry("projects/nested/sample.txt")).bufferedReader().use { it.readText() })
+            }
+            val sevenArchive = tmp.resolve("projects.7z")
+            ops.archive("/", "projects", WorkspaceArchiveFormat.SEVEN_Z, sevenArchive, {})
+            org.apache.commons.compress.archivers.sevenz.SevenZFile(sevenArchive).use { seven ->
+                var found = false
+                var empty = false
+                while (true) {
+                    val entry = seven.nextEntry ?: break
+                    if (entry.name == "projects/empty") empty = entry.isDirectory
+                    if (entry.name == "projects/nested/sample.txt") {
+                        val bytes = ByteArray(7)
+                        var count = 0
+                        while (count < bytes.size) {
+                            val n = seven.read(bytes, count, bytes.size - count)
+                            assertTrue(n > 0)
+                            count += n
+                        }
+                        assertEquals("updated", bytes.decodeToString())
+                        found = true
+                    }
+                }
+                assertTrue(found && empty)
+            }
             ops.copy("/", listOf("projects"), "/destination", tmp) {}
             assertEquals("updated", root.resolve("destination/projects/nested/sample.txt").readText())
             assertTrue(runCatching { ops.copy("/", listOf("projects"), "/destination", tmp) {} }.isFailure)

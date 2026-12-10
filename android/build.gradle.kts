@@ -158,6 +158,8 @@ dependencies {
     implementation(libs.bcprov)
     implementation(libs.androidx.exifinterface)
     implementation(libs.zip4j)
+    implementation(libs.commons.compress)
+    implementation(libs.xz.java)
     implementation(libs.zxing.core)
     implementation(libs.tdlib)
 
