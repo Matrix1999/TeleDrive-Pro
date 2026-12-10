@@ -82,7 +82,10 @@ from this folder, select a dedicated writable phone folder, and confirm once.
 This saves an encrypted grant tied to the existing SSH host fingerprint, server
 identity and exact destination. WorkManager checks on its normal 15-minute
 periodic schedule; Check Auto Receive now requests an immediate check. While the
-app is visible, it also requests a check once per minute. The workspace status strip
+app is visible, it also requests a check once per minute. While the explicitly
+started sharing service is running, it requests additional checks approximately
+every 20 seconds using the existing SFTP receive grant. This stops with the
+sharing service; Android still controls actual worker start times. The workspace status strip
 shows the last scan result or error. Local authorization is saved even when the
 network is temporarily unavailable; the worker validates the canonical source and
 rejects the login home before scanning.

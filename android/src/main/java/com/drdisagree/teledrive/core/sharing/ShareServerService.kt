@@ -16,6 +16,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.combine
 import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.core.crypto.CredentialCipher
+import com.drdisagree.teledrive.core.remote.SftpReceiveSchedule
+import com.drdisagree.teledrive.core.remote.SftpReceiveStore
 import com.drdisagree.teledrive.core.media.MediaSourceFactory
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -28,6 +30,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -137,6 +142,21 @@ internal class ShareServerService : Service() {
                 }
             }
         }
+        // Only while the existing, explicitly started sharing service runs.
+        // Use the current local receive grant without widening its scope.
+        // Unique work and the scanner's file lock serialize receive checks.
+        scope.launch {
+            while (isActive && server === http && !ProfileRuntime.switching) {
+                val enabled = withContext(Dispatchers.IO) {
+                    !ProfileRuntime.switching &&
+                        SftpReceiveStore(applicationContext, cipher).grant() != null
+                }
+                if (enabled && server === http && !ProfileRuntime.switching) {
+                    runCatching { SftpReceiveSchedule.checkNow(applicationContext) }
+                }
+                delay(RECEIVE_CHECK_INTERVAL_MS)
+            }
+        }
         scope.launch {
             telegram.authState.collect { auth ->
                 if (auth != TelegramAuthState.Ready) stopSelf()
@@ -176,6 +196,7 @@ internal class ShareServerService : Service() {
             status == STOPPED || status == NOT_READY || status == LAUNCH_FAILED || status == BIND_FAILED
         private const val STOP = "com.drdisagree.teledrive.STOP_SHARING"
         private const val NOTIFICATION_ID = 1078
+        private const val RECEIVE_CHECK_INTERVAL_MS = 20_000L
         private const val EXTRA_CHAT = "sharing_chat"
         private const val EXTRA_DOMAIN = "sharing_domain"
         private const val EXTRA_CLOUDFLARE = "sharing_cloudflare"
